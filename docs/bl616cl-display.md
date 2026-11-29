@@ -192,8 +192,10 @@ monkey 经 `/dev/utouch` 注入点击、长按和拖动）：
 | `nsh-peripherals` + LVGL + monkey（`-t 0x11 -s 320x480 --running-minutes 30`） | 30 分钟跑完，时间戳 0→1817 s 连续（没有复位），无错误日志；堆从 421308 到 422196 字节（峰值 425432），没有持续增长；结束后 sysmon 仍每 0.3 s 输出；单帧 render 平均 288 ms（KASAN、非全优化），flush 平均 12.7 ms、最大 15 ms |
 | `lvgl` 演示配置（全优化、无 KASAN）+ monkey 1 分钟 | render 平均 37 ms、最大 65 ms，flush 平均 12 ms、最大 13 ms，CPU 平均 41%，堆约 407 KB |
 
-`lvgl` 配置的 widgets 演示需要 Montserrat 12、18 号字体，配置已打开（镜像
-647856 字节）。
+`lvgl` 配置的 widgets 演示需要 Montserrat 12、18 号字体；benchmark 演示还需要 Montserrat 24
+和 FreeType（`LIB_FREETYPE` 依赖 `ARCH_SETJMP_H`），lvgldemo 的栈加到 36 KiB（有字体文件时
+FreeType 场景用到约 20 KiB）。这些都已打开，镜像 946848 字节。镜像不带 benchmark 的字体和
+图片文件，FreeType、BIN 图片场景的结果无效。
 
 **framebuffer**（`VIDEO_FB` + `LCD_FRAMEBUFFER`）：注册 `/dev/fb0`，整帧缓冲 307200
 字节；NuttX `fb` 示例画完 6 层矩形正常退出，LVGL 改用 fbdev（关 `LV_USE_NUTTX_LCD`）
