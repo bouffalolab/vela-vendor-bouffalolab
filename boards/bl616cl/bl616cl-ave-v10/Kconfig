@@ -69,8 +69,9 @@ menuconfig BL616CL_AVE_V10_DISPLAY
 		GPIO2, DC GPIO36, D0..D7 GPIO12..19. RD, reset, TE and backlight
 		are not wired, so the panel cannot be identified: pick its module
 		below. The panel is registered as /dev/lcd0 with LCD_DEV and as
-		/dev/fb0 with VIDEO_FB and LCD_FRAMEBUFFER. GPIO36 is also BOOT,
-		which the USB-UART DTR drives.
+		/dev/fb0 with VIDEO_FB and LCD_FRAMEBUFFER or
+		BL616CL_AVE_V10_DISPLAY_FB. GPIO36 is also BOOT, which the
+		USB-UART DTR drives.
 
 if BL616CL_AVE_V10_DISPLAY
 
@@ -141,6 +142,35 @@ config BL616CL_AVE_V10_DISPLAY_ROTATION_270
 	bool "270 degrees"
 
 endchoice
+
+menuconfig BL616CL_AVE_V10_DISPLAY_FB
+	bool "Double-buffered /dev/fb0 with asynchronous pan"
+	default n
+	depends on VIDEO_FB && !LCD_FRAMEBUFFER && BL616CL_DBI_DMA
+	---help---
+		Register the panel as /dev/fb0 with two frame buffers in the heap
+		(yres_virtual = 2 * yres) instead of the NuttX LCD_FRAMEBUFFER
+		front end. FBIOPAN_DISPLAY starts sending the panned buffer by DMA
+		and returns; the next pan waits for that transfer, so the
+		application draws into the other buffer meanwhile. Nothing reaches
+		the panel without a pan, and one writer pans at a time. The
+		buffers take 2 * width * height * bytes per pixel of heap, 600 KiB
+		for 320x480 RGB565.
+
+if BL616CL_AVE_V10_DISPLAY_FB
+
+config BL616CL_AVE_V10_DISPLAY_FB_DIRTY
+	bool "Send only the updated rows"
+	default n
+	select FB_UPDATE
+	---help---
+		Send the rows that FBIO_UPDATE reported since the last pan, at
+		full width, instead of the whole buffer. The panel keeps the
+		other rows in its GRAM. After a transfer fails, whole frames are
+		sent until one has gone through. Without this option every pan
+		sends the whole buffer, even if something else selects FB_UPDATE.
+
+endif # BL616CL_AVE_V10_DISPLAY_FB
 
 endif # BL616CL_AVE_V10_DISPLAY
 

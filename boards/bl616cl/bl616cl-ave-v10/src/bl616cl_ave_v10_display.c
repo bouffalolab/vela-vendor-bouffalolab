@@ -35,6 +35,9 @@
 #include "bl616cl_dbi.h"
 #include "display.h"
 #include "nuttx/display_lcddev.h"
+#ifdef CONFIG_BL616CL_AVE_V10_DISPLAY_FB
+#  include "nuttx/display_fbdev.h"
+#endif
 #include "panel/dcs/display_panel_dcs.h"
 #include "panel/display_board_gpio.h"
 #include "bl616cl_ave_v10.h"
@@ -84,6 +87,12 @@
 #  define AVE_DISPLAY_ROTATION DISPLAY_ROTATION_0
 #endif
 
+#ifdef CONFIG_BL616CL_AVE_V10_DISPLAY_FB_DIRTY
+#  define AVE_DISPLAY_FB_DIRTY true
+#else
+#  define AVE_DISPLAY_FB_DIRTY false
+#endif
+
 /****************************************************************************
  * Private Function Prototypes
  ****************************************************************************/
@@ -131,6 +140,10 @@ static display_dcs_panel_t g_panel = DISPLAY_DCS_PANEL(
 static display_t g_display = DISPLAY_GRAM(&g_panel);
 
 static struct lcd_dev_s *g_lcd;
+
+#ifdef CONFIG_BL616CL_AVE_V10_DISPLAY_FB
+static struct fb_vtable_s *g_fb;
+#endif
 
 /****************************************************************************
  * Private Functions
@@ -182,6 +195,36 @@ void board_lcd_uninitialize(void)
   display_deinit(&g_display);
 }
 
+#ifdef CONFIG_BL616CL_AVE_V10_DISPLAY_FB
+int up_fbinitialize(int display)
+{
+  int ret;
+
+  if (display != 0)
+    {
+      return -EINVAL;
+    }
+
+  ret = board_lcd_initialize();
+  if (ret < 0)
+    {
+      return ret;
+    }
+
+  if (g_fb == NULL)
+    {
+      g_fb = display_fbdev_initialize(&g_display, AVE_DISPLAY_FB_DIRTY);
+    }
+
+  return g_fb != NULL ? OK : -ENOMEM;
+}
+
+struct fb_vtable_s *up_fbgetvplane(int display, int vplane)
+{
+  return display == 0 && vplane == 0 ? g_fb : NULL;
+}
+#endif
+
 int bl616cl_ave_v10_display_initialize(void)
 {
   int ret;
@@ -200,7 +243,8 @@ int bl616cl_ave_v10_display_initialize(void)
     }
 #endif
 
-#if defined(CONFIG_VIDEO_FB) && defined(CONFIG_LCD_FRAMEBUFFER)
+#if defined(CONFIG_VIDEO_FB) && defined(CONFIG_LCD_FRAMEBUFFER) || \
+    defined(CONFIG_BL616CL_AVE_V10_DISPLAY_FB)
   ret = fb_register(0, 0);
 #endif
 

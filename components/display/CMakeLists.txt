@@ -28,6 +28,10 @@ if(CONFIG_LCD)
   list(APPEND DISPLAY_SRCS nuttx/display_lcddev.c)
 endif()
 
+if(CONFIG_VIDEO_FB AND NOT CONFIG_LCD_FRAMEBUFFER)
+  list(APPEND DISPLAY_SRCS nuttx/display_fbdev.c)
+endif()
+
 # Panel descriptions: only the ones the board selects are built
 
 set(DISPLAY_PANELS

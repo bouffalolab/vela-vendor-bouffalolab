@@ -30,7 +30,7 @@ openvela 结构要求的地方改动（见 `components/display/README.md` 的“
 | 屏描述 | 24 款全部可编译链接；ST7796 320x480 已实测 | 每款一个组件选项，只编译板级选中的 |
 | 像素格式 | RGB565 已实测；RGB888、XRGB8888 只构建 | 由总线和屏共同决定 |
 | `/dev/lcd0` | 纳入，已实测 | `PUTAREA`、`PUTRUN`、视频/plane/对齐查询、背光；读回不支持 |
-| `/dev/fb0` | 选项，默认关 | NuttX `lcd_framebuffer` 前端，整帧缓冲在 RAM 里，`FBIO_UPDATE` 时刷到屏 |
+| `/dev/fb0` | 选项，默认关 | 二选一：NuttX `lcd_framebuffer` 前端（单缓冲，`FBIO_UPDATE` 时同步刷到屏）；`nuttx/display_fbdev.c`（双缓冲，`FBIOPAN_DISPLAY` 后异步发送，AVE-V10 板级选项 `BL616CL_AVE_V10_DISPLAY_FB`） |
 | 旋转 | 纳入 | 0/90/180/270，由框架按屏的 MADCTL 实现；实测只用了 0 |
 | GT911 触摸 | 纳入，已实测 | 轮询，单点，芯片原始坐标 |
 | FT6x36 触摸 | 纳入，只构建 | 同上 |
@@ -61,9 +61,13 @@ chips/bl616cl：bl616cl_dbi.c、
 DBI0 / SPI0/1 / GPIO，DMA0
 ```
 
+双缓冲的 `/dev/fb0` 不经过 `lcd_dev.c`：NuttX `fb.c` 调 `components/display/nuttx/display_fbdev.c`，
+它用 `display_draw_async()` 发帧，其余路径相同。
+
 板级代码（`boards/bl616cl/bl616cl-ave-v10/src/bl616cl_ave_v10_display.c`、
 `_touch.c`）静态定义总线、端点和屏，实现 `board_lcd_initialize()`、
-`board_lcd_getdev()`，在板级初始化里注册 `/dev/lcd0`、`/dev/fb0` 和 `/dev/input0`。
+`board_lcd_getdev()`（双缓冲 fb 另实现 `up_fbinitialize()`、`up_fbgetvplane()`），在板级
+初始化里注册 `/dev/lcd0`、`/dev/fb0` 和 `/dev/input0`。
 
 用到 LHAL 的代码都在 chips，先包含 `bl616cl_lhal.h`：LHAL 头文件会引入工具链 newlib 的
 `errno` 定义，与 NuttX 不同的值（例如 `ENOTSUP`、`ETIMEDOUT`）会在同一个编译单元里
@@ -129,7 +133,10 @@ CH4–CH7 只有 16 字节，DBI 用 INCR4、门限 3。SPI 用 INCR4、FIFO 门
 
 AVE-V10 的板级选项（`BL616CL_AVE_V10_DISPLAY`、屏模组、WR 时钟、旋转、
 `BL616CL_AVE_V10_TOUCH`、触摸芯片、轮询周期）见板级 README。上层选项：`LCD_DEV` 注册
-`/dev/lcd0`；`VIDEO_FB` 加 `LCD_FRAMEBUFFER` 注册 `/dev/fb0`。
+`/dev/lcd0`；`VIDEO_FB` 加 `LCD_FRAMEBUFFER` 注册 `/dev/fb0`。不选 `LCD_FRAMEBUFFER` 时可以
+打开板级 `BL616CL_AVE_V10_DISPLAY_FB`，由 `display_fbdev.c` 注册双缓冲的 `/dev/fb0`；子项
+`BL616CL_AVE_V10_DISPLAY_FB_DIRTY`（select `FB_UPDATE`）只发更新过的行。`VIDEO_FB` 在
+`DRIVERS_VIDEO` 菜单下，两项都要打开。
 
 关闭 `BL616CL_DISPLAY`、`BL616CL_TOUCH` 时，组件、chips 显示代码、板级显示与触摸代码
 都不编译，不开 DBI 时钟、不占 DMA 通道、不注册设备节点。`bl_lhal` 库里原有的
@@ -150,6 +157,30 @@ AVE-V10 的板级选项（`BL616CL_AVE_V10_DISPLAY`、屏模组、WR 时钟、�
 - `GETAREAALIGN`：屏要求的行列对齐和缓冲对齐；ST7796 行列为 1，缓冲 4 字节。
 - `SETPOWER`：按 `LCD_MAXPOWER` 比例设背光，板级没有背光控制脚时返回 `-ENOTSUP`
   （AVE-V10 即如此）。`SETCONTRAST` 返回 `-ENOTSUP`。
+
+**`/dev/fb0`，双缓冲**（`nuttx/display_fbdev.c`）：
+
+- 两个整帧缓冲连续放在堆里（320x480 RGB565 共 600 KiB，AVE-V10 上在 PSRAM）。
+  `GETPLANEINFO` 报 `yres_virtual = 2 × yres`，LVGL 的 fbdev 后端据此进入 DIRECT 双缓冲。
+- `FBIOPAN_DISPLAY`：先等上一帧发完，再用 `display_draw_async()` 开始发送 `yoffset` 指向的
+  缓冲，不等本帧发完就返回，应用接着画另一个缓冲。上一帧的 pan 队列项在这时移除：上半部在
+  `pandisplay()` 返回后才把本帧入队（被拒绝的 pan 也入队），很短的传输可能在入队前就结束。
+- 使用约定：只有一个写者，一次提交一帧；只发脏行时按“`FBIO_UPDATE` → `FBIOPAN_DISPLAY`”
+  的顺序，发整帧时只需 `FBIOPAN_DISPLAY`。这样
+  队列最多只有最近一次 pan，`poll` 总是可写；可写不表示哪一页已经发完，节流靠下一次 pan
+  里的等待。多个线程同时 pan 时不保证这一点。
+- `FBIOPAN_DISPLAY` 返回 0 只表示 pan 已入队，不表示已经送到屏上。传输启动失败、完成时报错，
+  或 `yoffset` 不合法时，驱动用 `gerr` 记一条（要打开 `DEBUG_GRAPHICS_ERROR` 才打印），之后的
+  pan 发整帧，直到有一整帧发完，再恢复只发脏行，避免屏上留下没发出去的旧行。
+- 不 pan，屏就不更新：只写缓冲、只调 `FBIO_UPDATE` 的程序（如 NuttX `fb` 示例）要用
+  `lcd_framebuffer`。
+- 打开 `_DIRTY` 时，`FBIO_UPDATE` 只记下区域，下一次 pan 发这些行（整行宽，像素在缓冲里
+  连续）；没有记录时发整帧。其余行保留在屏的 GRAM 里。不开 `_DIRTY` 时每次 pan 都发整帧，
+  别的选项打开 `FB_UPDATE` 也不改变这一点。
+- 像素必须经 DMA 发送（`BL616CL_DBI_DMA`），否则 pan 要等自己的传输做完，板级选项依赖它。
+- 一帧必须一次发完：不超过 `BL616CL_DBI_DMA_LLI_COUNT` 决定的单次上限，行字节数是 4 的
+  倍数；否则初始化失败，不注册 `/dev/fb0`。
+- 传输一直不结束时 pan 一直等，与同步刷新一样不设超时。
 
 **`/dev/input0`**（`touch/touch_poll.c`）：LPWORK 每个周期读一次芯片，取一个点；新接触报
 `TOUCH_DOWN`，位置变化报 `TOUCH_MOVE`，接触消失报 `TOUCH_UP`，位置不变不报。坐标是
@@ -201,6 +232,45 @@ FreeType 场景用到约 20 KiB）。这些都已打开，镜像 946848 字节�
 字节；NuttX `fb` 示例画完 6 层矩形正常退出，LVGL 改用 fbdev（关 `LV_USE_NUTTX_LCD`）
 后正常运行，一次整帧刷新约 17 ms。
 
+**双缓冲 framebuffer**（`BL616CL_AVE_V10_DISPLAY_FB`）：两块缓冲共 614400 字节，在 PSRAM；
+LVGL fbdev 后端认出连续的第二块缓冲（`yoffset = 480`），benchmark、widgets 都能跑完；
+打开 `_DIRTY` 时 widgets 加 monkey 随机点击、拖动 30 分钟，没有复位，堆用量稳定在
+约 720 KB。这些只说明软件路径正常，画面是否正确（两页交替、只发窄行后其余行是否保留）
+还没有人工确认。
+
+**LVGL 帧率对照**（ST7796 320x480 RGB565，WR 约 26.7 MHz）：`lvgl` 配置加 sysmon 日志
+模式，benchmark 放进字体和 BIN 图片后取 22 个有效场景的平均（两个 FreeType outline 场景
+没有矢量绘制，画不出）；widgets 用 monkey 回放滑动和随机点击。每种跑两轮，两轮 benchmark
+平均帧率相差都不到 1%。LVGL 默认刷新周期 33 ms，帧率最高约 29 fps，所以主要比每帧耗时：
+表中的“每帧 ms”是 LVGL benchmark 统计的 render 加 flush，不是帧间隔，也不是传输完成的
+延迟。各行绘制缓冲所在的内存不同（SRAM 或 PSRAM），差距里含有内存速度的影响；双缓冲 fb
+两行的画面还没有人工确认。
+
+| LVGL 后端与模式 | 绘制缓冲（位置） | 送屏 | benchmark 每帧 ms（render/flush） | widgets fps |
+|---|---|---|---|---|
+| `/dev/lcd0` FULL | 1 × 300 KiB（PSRAM） | 同步，整屏 | 36.7（25.3/11.3） | 18.2 |
+| `/dev/lcd0` FULL | 2 × 300 KiB（PSRAM） | 同步，整屏 | 36.7（25.3/11.4） | 18.9 |
+| `/dev/lcd0` PARTIAL 30 行 | 19 KiB（SRAM） | 同步，脏区 | 41.7（31.5/10.2） | 15.3 |
+| `/dev/lcd0` PARTIAL 60 行 | 38 KiB（SRAM） | 同步，脏区 | 31.1（23.6/7.5） | 17.2 |
+| `/dev/lcd0` PARTIAL 120 行 | 75 KiB（SRAM） | 同步，脏区 | 26.1（19.0/7.1） | 20.4 |
+| `/dev/lcd0` PARTIAL 160 行 | 100 KiB（SRAM） | 同步，脏区 | 25.5（18.4/7.1） | 20.9 |
+| `/dev/lcd0` PARTIAL 240 行 | 150 KiB（SRAM） | 同步，脏区 | 24.5（17.4/7.1） | 22.9 |
+| `/dev/fb0` DIRECT，`lcd_framebuffer` | 1 × 300 KiB（SRAM） | 同步，脏区 | 29.0（20.3/8.6） | 23.4 |
+| `/dev/fb0` DIRECT，双缓冲 fb | 2 × 300 KiB（PSRAM） | 异步，整屏 | 21.5（21.5/0） | 24.3 |
+| `/dev/fb0` DIRECT，双缓冲 fb `_DIRTY` | 2 × 300 KiB（PSRAM） | 异步，脏行 | 22.6（22.6/0） | 24.6 |
+
+- `/dev/lcd0` 送屏是同步的，FULL 用两块缓冲和一块一样。
+- PARTIAL 行数越少越慢，240 行（半屏）最快。
+- 双缓冲 fb 的每帧耗时最低，flush 记为 0（benchmark 汇总取整毫秒，sysmon 里偶有 1 ms）。
+  LVGL 的 flush 计的是 flush 回调和等待：回调里有 `FBIO_UPDATE`（开 `FB_UPDATE` 时）、pan 里
+  等上一帧、开窗、cache clean 和启动 DMA，不含本帧的传输。没有同一条时间线，不能从这一列
+  推断每次 pan 都没等，也没有量化传输和绘制的重叠。它的 render 比 PARTIAL 240 行多约 4 ms，
+  原因没有拆开（缓冲在 PSRAM，模式也不同）。只发脏行和发整帧差不多。
+- LVGL 用 `-O2`（`LV_OPTLEVEL`）编译时，PARTIAL 240 行为 23.8 ms，双缓冲 fb 为 19.9 ms，
+  镜像增加约 40 KB。刷新周期改成 20 ms 时，两者的 benchmark 平均帧率为 34.4、36.4 fps，widgets
+  仍在 23–26 fps（它的 render 本身超过 20 ms）。
+- 内存：双缓冲 fb 占 600 KiB PSRAM，比 FULL 单缓冲多 300 KiB；PARTIAL 240 行占 150 KiB SRAM。
+
 **构建与裁剪**：Ai-M64P-32S-Kit `nsh`、`nsh-peripherals`、`wifi`、`ble`，AVE-V10 `nsh`、
 `nsh-peripherals`、`lvgl`，以及 AVE 上显示/触摸只开一个、都不开的三种组合全部构建通过，
 显示和触摸代码没有新增 warning（`wifi`、`ble` 全量构建里已有的 83 条 warning 都在
@@ -220,7 +290,7 @@ timer、wdt、i2s、i2c、dma、display；M64P：39 项）。
   没有实物验证；SPI 的 MOSI/MISO 交换照 SDK 板级初始化固定为不交换。
 - 读不回画面。AVE-V10 没有引出 TE，框架的 8080/SPI 屏路径也不等 TE，整屏快速换色
   （如 `fill`）时能看到横向撕裂。
-- LVGL widgets 演示约 20 fps（render 37 ms、flush 12 ms），拖动松手后惯性滚动会先顿一下，
-  帧率和滑动手感留待优化。
+- 默认的 `lvgl` 配置（`/dev/lcd0` FULL 单缓冲）widgets 约 18 fps，各模式的对照见上文；
+  拖动松手后惯性滚动会先顿一下，尚未处理。
 - 触摸只报一个点，坐标不随旋转；没有中断线，靠轮询（默认 20 ms）。
 - DMA 通道固定分配，不支持运行时借还。
