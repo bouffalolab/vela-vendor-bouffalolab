@@ -11,7 +11,7 @@ PSRAM。
 |---|---|
 | `nsh` | 基础控制台，与 `ai-m64p-32s-kit/nsh` 相同 |
 | `nsh-peripherals` | 本板外设测试：片内外设测试（crypto、dma、psram、rtc、timer、trng、wdt）、I2C0 与 `mcu_i2c_test`、NuttX `i2c` 工具、ES8388 音频（`/dev/audio/pcm0`、`/dev/audio/pcm_in0`）与 `mcu_i2s_test`、U10 屏（`/dev/lcd0`）和 GT911 触摸（`/dev/input0`）与 `mcu_display_test`；诊断项与 M64P 的同名配置相同（KASAN、canary、perfmon 等） |
-| `lvgl` | LVGL 演示：U10 屏和触摸、PSRAM 堆、`lvgldemo widgets` 和 `lvgldemo benchmark`，屏上显示帧率和 CPU 占用；不带 KASAN 等诊断项 |
+| `lvgl` | LVGL 演示：U10 屏（双缓冲 `/dev/fb0`，刷新周期 20 ms）和触摸、PSRAM 堆、`lvgldemo widgets` 和 `lvgldemo benchmark`，屏上显示帧率和 CPU 占用；不带 KASAN 等诊断项 |
 
 本板适用的外设测试统一加入 `nsh-peripherals`。GPIO、UART、SPI、PWM 测试需要空闲引脚
 或外接回环，本板没有，Kconfig 限定它们只在 Ai-M64P-32S-Kit 上编译。
@@ -97,7 +97,7 @@ BOOT）、第 13–20 脚 DB0–7（GPIO12–19），第 5、8 脚为 I2C0 的 S
 `BL616CL_AVE_V10_DISPLAY` 把屏接到 DBI 控制器（8080 8 位，像素经 DMA0），注册
 `/dev/lcd0`（`LCD_DEV`）；打开 `VIDEO_FB` 和 `LCD_FRAMEBUFFER` 时再注册 `/dev/fb0`。不选
 `LCD_FRAMEBUFFER`、打开芯片选项 `BL616CL_DISPLAY_FB` 时，`/dev/fb0` 换成双缓冲、pan 后
-异步发送的实现（`BL616CL_DISPLAY_FB_DIRTY` 只发更新过的行），说明见
+异步发送的实现（`BL616CL_DISPLAY_FB_DIRTY` 只发更新过的行），`lvgl` 配置用的就是它，说明见
 `docs/bl616cl-display.md`。
 屏模组在 `Panel module` 里选，默认 ST7796 320x480，与本板随附的屏一致；另有 ILI9488、
 ILI9486、ST77922（320x480），ST7789、ILI9341、GC9307、JD9853（240x320），NT35510
