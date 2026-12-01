@@ -28,7 +28,7 @@ if(CONFIG_LCD)
   list(APPEND DISPLAY_SRCS nuttx/display_lcddev.c)
 endif()
 
-if(CONFIG_VIDEO_FB AND NOT CONFIG_LCD_FRAMEBUFFER)
+if(CONFIG_BL_COMPONENT_DISPLAY_FBDEV)
   list(APPEND DISPLAY_SRCS nuttx/display_fbdev.c)
 endif()
 

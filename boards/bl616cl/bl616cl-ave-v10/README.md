@@ -96,8 +96,8 @@ BOOT）、第 13–20 脚 DB0–7（GPIO12–19），第 5、8 脚为 I2C0 的 S
 
 `BL616CL_AVE_V10_DISPLAY` 把屏接到 DBI 控制器（8080 8 位，像素经 DMA0），注册
 `/dev/lcd0`（`LCD_DEV`）；打开 `VIDEO_FB` 和 `LCD_FRAMEBUFFER` 时再注册 `/dev/fb0`。不选
-`LCD_FRAMEBUFFER`、打开 `BL616CL_AVE_V10_DISPLAY_FB` 时，`/dev/fb0` 换成双缓冲、pan 后
-异步发送的实现（`BL616CL_AVE_V10_DISPLAY_FB_DIRTY` 只发更新过的行），说明见
+`LCD_FRAMEBUFFER`、打开芯片选项 `BL616CL_DISPLAY_FB` 时，`/dev/fb0` 换成双缓冲、pan 后
+异步发送的实现（`BL616CL_DISPLAY_FB_DIRTY` 只发更新过的行），说明见
 `docs/bl616cl-display.md`。
 屏模组在 `Panel module` 里选，默认 ST7796 320x480，与本板随附的屏一致；另有 ILI9488、
 ILI9486、ST77922（320x480），ST7789、ILI9341、GC9307、JD9853（240x320），NT35510

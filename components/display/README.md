@@ -57,7 +57,8 @@ SDK 版本，v2.3.39 里找不到这几个版本，以后的发布版会带上�
   SPI 总线的完成由 DMA 回调代替 SDK 的 DMA 中断（DMA 出错的处理见下一节）。
 - **中断**：DBI 中断用 `irq_attach()`。
 - **上层**：`nuttx/display_lcddev.c` 把显示接成 NuttX `lcd_dev_s`（`/dev/lcd0`，可选
-  `/dev/fb0`）；不连续、未对齐或长度不是整 4 字节的输入先拷到约 4 KiB 的暂存缓冲再交给框架（总线 DMA
+  `/dev/fb0`）；`nuttx/display_fbdev.c`（`BL_COMPONENT_DISPLAY_FBDEV`）把 GRAM 显示接成
+  双缓冲的 `/dev/fb0`，pan 后异步发送；不连续、未对齐或长度不是整 4 字节的输入先拷到约 4 KiB 的暂存缓冲再交给框架（总线 DMA
 按 32 位字读，直接发会读过调用方缓冲的末尾），暂存缓冲从拷贝到传输完成一直加锁。
 - **触摸**：`touch/` 里 GT911、FT6x36 的寄存器读写照 SDK（读点的差异见下一节），I2C 改用 NuttX
   `I2C_TRANSFER()`，频率从 SDK 的 200 kHz 改为 100 kHz（BL616CL I2C 驱动只支持

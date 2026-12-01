@@ -260,9 +260,19 @@ struct fb_vtable_s *display_fbdev_initialize(display_t *display,
   uint8_t fmt;
   uint8_t bpp;
 
-  if (display_get_info(display, &info) < 0 ||
-      info.kind != DISPLAY_KIND_GRAM)
+  if (display_get_info(display, &info) < 0)
     {
+      return NULL;
+    }
+
+  /* A video display needs the writer held off a buffer until the scanout
+   * releases it. A failed pan cannot do that: the upper half drops the
+   * return value and the writer draws into the other buffer next.
+   */
+
+  if (info.kind != DISPLAY_KIND_GRAM)
+    {
+      gerr("ERROR: video displays are not supported yet\n");
       return NULL;
     }
 
@@ -287,7 +297,16 @@ struct fb_vtable_s *display_fbdev_initialize(display_t *display,
         return NULL;
     }
 
-  /* A frame goes to the bus in one draw, which reads 32-bit words */
+  /* A frame goes to the bus in one draw, which reads 32-bit words. The
+   * bus of this display must send it by DMA: a CPU draw runs in the pan,
+   * so nothing would be sent while the writer draws.
+   */
+
+  if (!info.dma)
+    {
+      gerr("ERROR: the bus of the display sends pixels by CPU\n");
+      return NULL;
+    }
 
   frame = (size_t)info.width * (bpp >> 3) * info.height;
   if (frame > info.max_draw_bytes ||

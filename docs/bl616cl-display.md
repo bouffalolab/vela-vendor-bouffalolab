@@ -30,12 +30,12 @@ openvela 结构要求的地方改动（见 `components/display/README.md` 的“
 | 屏描述 | 24 款全部可编译链接；ST7796 320x480 已实测 | 每款一个组件选项，只编译板级选中的 |
 | 像素格式 | RGB565 已实测；RGB888、XRGB8888 只构建 | 由总线和屏共同决定 |
 | `/dev/lcd0` | 纳入，已实测 | `PUTAREA`、`PUTRUN`、视频/plane/对齐查询、背光；读回不支持 |
-| `/dev/fb0` | 选项，默认关 | 二选一：NuttX `lcd_framebuffer` 前端（单缓冲，`FBIO_UPDATE` 时同步刷到屏）；`nuttx/display_fbdev.c`（双缓冲，`FBIOPAN_DISPLAY` 后异步发送，AVE-V10 板级选项 `BL616CL_AVE_V10_DISPLAY_FB`） |
+| `/dev/fb0` | 选项，默认关 | 二选一：NuttX `lcd_framebuffer` 前端（单缓冲，`FBIO_UPDATE` 时同步刷到屏）；`nuttx/display_fbdev.c`（双缓冲，芯片选项 `BL616CL_DISPLAY_FB`，目前只实现 GRAM 屏，`FBIOPAN_DISPLAY` 后异步发送） |
 | 旋转 | 纳入 | 0/90/180/270，由框架按屏的 MADCTL 实现；实测只用了 0 |
 | GT911 触摸 | 纳入，已实测 | 轮询，单点，芯片原始坐标 |
 | FT6x36 触摸 | 纳入，只构建 | 同上 |
 | TE 同步、读屏 ID | 不支持 | AVE-V10 没有引出 TE、RD |
-| 硬件 DPI/RGB 视频输出 | 不支持 | BL616CL 没有 DPU；框架的 scanout 核心只为编译需要带入 |
+| 硬件 DPI/RGB 视频输出 | 不支持 | BL616CL 没有 DPU；框架的 scanout 核心只为编译需要带入，video 屏接 `/dev/fb0` 的要求见“新芯片接 video 屏” |
 
 ## 代码归属与调用链
 
@@ -127,16 +127,19 @@ CH4–CH7 只有 16 字节，DBI 用 INCR4、门限 3。SPI 用 INCR4、FIFO 门
 | `BL616CL_DISPLAY_SPI_DMA_LLI_COUNT` | 40 | 同上 |
 | `BL616CL_DISPLAY_SOFT_DBI_C` | n | 软件 DBI type C 总线 |
 | `BL616CL_DBI_TX_DMA_CHANNEL`、`BL616CL_DISPLAY_SPI_TX_DMA_CHANNEL` | 2、3 | 在 `DMA0 channel assignment` 里 |
+| `BL616CL_DISPLAY_FB` | n | 双缓冲 `/dev/fb0`（select `BL_COMPONENT_DISPLAY_FBDEV`；依赖 `VIDEO_FB`、不选 `LCD_FRAMEBUFFER`、像素经 DMA） |
+| `BL616CL_DISPLAY_FB_DIRTY` | n | GRAM 屏只发 `FBIO_UPDATE` 报过的行（select `FB_UPDATE`） |
 | `BL616CL_TOUCH` | n | 触摸芯片驱动（select `BL_COMPONENT_TOUCH`、`INPUT_TOUCHSCREEN`、`SCHED_LPWORK`） |
+| `BL_COMPONENT_DISPLAY_FBDEV` | — | 无菜单，由 `BL616CL_DISPLAY_FB` select，编译 `nuttx/display_fbdev.c` |
 | `BL_COMPONENT_DISPLAY_PANEL_<IC>` | — | 无菜单，由板级屏模组选项 select，只编译选中的屏 |
 | `BL_COMPONENT_TOUCH_GT911/FT6X36` | — | 无菜单，由板级触摸芯片选项 select |
 
 AVE-V10 的板级选项（`BL616CL_AVE_V10_DISPLAY`、屏模组、WR 时钟、旋转、
 `BL616CL_AVE_V10_TOUCH`、触摸芯片、轮询周期）见板级 README。上层选项：`LCD_DEV` 注册
 `/dev/lcd0`；`VIDEO_FB` 加 `LCD_FRAMEBUFFER` 注册 `/dev/fb0`。不选 `LCD_FRAMEBUFFER` 时可以
-打开板级 `BL616CL_AVE_V10_DISPLAY_FB`，由 `display_fbdev.c` 注册双缓冲的 `/dev/fb0`；子项
-`BL616CL_AVE_V10_DISPLAY_FB_DIRTY`（select `FB_UPDATE`）只发更新过的行。`VIDEO_FB` 在
-`DRIVERS_VIDEO` 菜单下，两项都要打开。
+打开 `BL616CL_DISPLAY_FB`，板级用 `display_fbdev.c` 注册双缓冲的 `/dev/fb0`；子项
+`BL616CL_DISPLAY_FB_DIRTY` 只发更新过的行。`VIDEO_FB` 在 `DRIVERS_VIDEO` 菜单下，两项都要
+打开。fb 前端与板无关，组件符号不带菜单，所以开关放在芯片的显示菜单里，板级只负责注册。
 
 关闭 `BL616CL_DISPLAY`、`BL616CL_TOUCH` 时，组件、chips 显示代码、板级显示与触摸代码
 都不编译，不开 DBI 时钟、不占 DMA 通道、不注册设备节点。`bl_lhal` 库里原有的
@@ -158,10 +161,11 @@ AVE-V10 的板级选项（`BL616CL_AVE_V10_DISPLAY`、屏模组、WR 时钟、�
 - `SETPOWER`：按 `LCD_MAXPOWER` 比例设背光，板级没有背光控制脚时返回 `-ENOTSUP`
   （AVE-V10 即如此）。`SETCONTRAST` 返回 `-ENOTSUP`。
 
-**`/dev/fb0`，双缓冲**（`nuttx/display_fbdev.c`）：
+**`/dev/fb0`，双缓冲**（`nuttx/display_fbdev.c`，目前只实现 GRAM 屏）：
 
 - 两个整帧缓冲连续放在堆里（320x480 RGB565 共 600 KiB，AVE-V10 上在 PSRAM）。
   `GETPLANEINFO` 报 `yres_virtual = 2 × yres`，LVGL 的 fbdev 后端据此进入 DIRECT 双缓冲。
+  RGB565、RGB888、XRGB8888 报 `FB_FMT_RGB16_565`、`FB_FMT_RGB24`、`FB_FMT_RGB32`。
 - `FBIOPAN_DISPLAY`：先等上一帧发完，再用 `display_draw_async()` 开始发送 `yoffset` 指向的
   缓冲，不等本帧发完就返回，应用接着画另一个缓冲。上一帧的 pan 队列项在这时移除：上半部在
   `pandisplay()` 返回后才把本帧入队（被拒绝的 pan 也入队），很短的传输可能在入队前就结束。
@@ -177,16 +181,63 @@ AVE-V10 的板级选项（`BL616CL_AVE_V10_DISPLAY`、屏模组、WR 时钟、�
 - 打开 `_DIRTY` 时，`FBIO_UPDATE` 只记下区域，下一次 pan 发这些行（整行宽，像素在缓冲里
   连续）；没有记录时发整帧。其余行保留在屏的 GRAM 里。不开 `_DIRTY` 时每次 pan 都发整帧，
   别的选项打开 `FB_UPDATE` 也不改变这一点。
-- 像素必须经 DMA 发送（`BL616CL_DBI_DMA`），否则 pan 要等自己的传输做完，板级选项依赖它。
+- 屏所在的总线必须用 DMA 发像素，否则 pan 要等自己的传输做完：初始化时按屏实际所在的总线检查，
+  不满足就不注册 `/dev/fb0`。`BL616CL_DISPLAY_FB` 在 Kconfig 里只要求至少一条显示总线开了 DMA
+  （`BL616CL_DBI_DMA` 或 `BL616CL_DISPLAY_SPI_DMA`）。
 - 一帧必须一次发完：不超过 `BL616CL_DBI_DMA_LLI_COUNT` 决定的单次上限，行字节数是 4 的
   倍数；否则初始化失败，不注册 `/dev/fb0`。
 - 传输一直不结束时 pan 一直等，与同步刷新一样不设超时。
+- video 屏的路径还没有实现，遇到 video 屏初始化报错，不注册 `/dev/fb0`；接入要求见“新芯片接
+  video 屏”。
 
 **`/dev/input0`**（`touch/touch_poll.c`）：LPWORK 每个周期读一次芯片，取一个点；新接触报
 `TOUCH_DOWN`，位置变化报 `TOUCH_MOVE`，接触消失报 `TOUCH_UP`，位置不变不报。坐标是
 芯片原始坐标，不随屏的旋转变换（与 SDK 相同）。芯片读写照 SDK：GT911 不改写配置，
 读状态寄存器后读点、清状态；FT6x36 读 `TD_STATUS` 和最多两个点。I2C 用 100 kHz（SDK
 为 200 kHz，BL616CL I2C 驱动只支持 100、400 kHz）。
+
+## 新芯片接 video 屏
+
+`display_fbdev.c` 目前只实现了 GRAM 屏的路径。video 屏的路径等有 scanout 的芯片接屏时按本节
+补上，在那之前遇到 video 屏（`DISPLAY_FB`）初始化报错，不注册 `/dev/fb0`。GRAM 屏的做法对 video 屏不成立：video 屏的旧页要等 scanout 换到新页（RETIRED）
+后才能重写，而 NuttX `fb.c` 丢弃 `pandisplay()` 的返回值，LVGL 的 fbdev 后端 pan 之后不管
+成败都换到另一页去画，所以 pan 返回错误挡不住写入。
+
+有 scanout（DPU、DPI/RGB、MIPI DSI 视频模式等）的芯片接 video 屏时，scanout 核心和
+`panel/video_*` 屏描述已经在 `components/display` 里，还要做：
+
+1. chips：实现 scanout 后端 `display_scanout_ops_t`（`scanout/display_scanout_driver.h`）的
+   `init`、`config`、`flip`、`deinit`；`init` 里填 caps：`DISPLAY_SCANOUT_CAP_FLIP`、支持的格式、
+   `addr_align`、`size_align`。帧边界中断里调用 `display_scanout_on_event()`：新帧生效报 FIRST
+   或 RETIRED，屏幕层关闭后报 LAST，没有完成操作的边界报 VSYNC。换页只在帧边界生效，一次只
+   接受一个未完成的操作（否则 `-EBUSY`）。
+2. chips：帧缓冲在堆里分配，所在内存要能被 scanout 读到，带宽要够持续扫描（缓冲在 PSRAM 时按
+   分辨率、帧率和 CPU 渲染同时访问核算）。后端自己清 cache 时设 `dcache_dis`。
+3. `nuttx/display_fbdev.c` 加 video 路径，要满足：
+   - 一页在 scanout 确认释放（换页后的 RETIRED、关屏后的 LAST）之前，写者不能再写它，只靠
+     pan 的返回值做不到。可选做法：pan 一直等到确认才返回（确认丢失时写者永久阻塞）；或者在
+     释放前让 pan 队列保持满、`poll` 不报可写（LVGL 的 fbdev 后端没有 POLLOUT 就跳过这次刷新，
+     确认迟到时自动恢复）。后一种只约束检查 POLLOUT 的写者，不检查就写缓冲的程序挡不住。
+   - 确认迟到和确认丢失分开处理：迟到的确认只算到它对应的操作上；丢失后也不能让写者写正在
+     扫描的页。
+   - pan 和 `FBIOSET_POWER` 可能来自不同任务：提交、等待和状态更新在任务侧串行，中断只通知。
+     分开记录已请求和已确认的页与电源状态；对已经停扫的层关屏不会收到 LAST，按成功处理。
+   - ARGB8888 报 `FB_FMT_RGBA32`；缓冲按 scanout 的 `addr_align`、`size_align` 分配。
+4. chips Kconfig：仿照 `BL616CL_DISPLAY_FB` 加本芯片的 `<CHIP>_DISPLAY_FB`，依赖
+   `VIDEO_FB && !LCD_FRAMEBUFFER`，select `BL_COMPONENT_DISPLAY_FBDEV`。video 屏不需要“像素经
+   DMA”的检查和 `_DIRTY`。
+5. 板级：用 `DISPLAY_FB(&panel, &scanout)` 定义显示，`up_fbinitialize()` 里调用
+   `display_fbdev_initialize(&display, false)`，`up_fbgetvplane()` 返回它，写法参考 AVE-V10 的
+   `bl616cl_ave_v10_display.c`。
+6. 实物验收：
+   - 页时间线：在 pan 进入、换页确认、写者开始写某页处打点，写之前该页已释放，提前复用 0 次；
+     第一帧以 FIRST 作为上屏确认，普通 VSYNC 不归还任何页。
+   - 换页被拒绝、RETIRED 迟到、RETIRED 丢失：写者都不写正在扫描的页，之后恢复或明确停住。
+   - 关屏后 LAST 迟到：之后再关屏、再开屏都正常。
+   - pan 与关屏在两个任务里重叠：两者都完成，不白等超时。
+   - LVGL 不重启板子退出再启动：fbdev 后端退出时只解映射、关 fd，不等 LAST，要说明旧页何时
+     停扫、交还；重新启动后第一次写某页之前，该页已经释放。
+   - LVGL widgets、benchmark 跑完，monkey 长跑不复位、堆不增长，人工确认画面。
 
 ## 实板验证
 
@@ -232,7 +283,7 @@ FreeType 场景用到约 20 KiB）。这些都已打开，镜像 946848 字节�
 字节；NuttX `fb` 示例画完 6 层矩形正常退出，LVGL 改用 fbdev（关 `LV_USE_NUTTX_LCD`）
 后正常运行，一次整帧刷新约 17 ms。
 
-**双缓冲 framebuffer**（`BL616CL_AVE_V10_DISPLAY_FB`）：两块缓冲共 614400 字节，在 PSRAM；
+**双缓冲 framebuffer**（`BL616CL_DISPLAY_FB`）：两块缓冲共 614400 字节，在 PSRAM；
 LVGL fbdev 后端认出连续的第二块缓冲（`yoffset = 480`），benchmark、widgets 都能跑完；
 打开 `_DIRTY` 时 widgets 加 monkey 随机点击、拖动 30 分钟，没有复位，堆用量稳定在
 约 720 KB。这些只说明软件路径正常，画面是否正确（两页交替、只发窄行后其余行是否保留）

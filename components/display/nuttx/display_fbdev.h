@@ -55,8 +55,7 @@
  *   queue then holds at most the last pan, so poll() always reports
  *   POLLOUT, which does not mean that a transfer has ended. Concurrent
  *   pans are not supported. The display event callback belongs to the
- *   frame buffer from then on. The bus must send pixels by DMA, or a pan
- *   waits for its own transfer.
+ *   frame buffer from then on.
  *
  * Input Parameters:
  *   display - Display that display_init() has brought up, in its final
@@ -65,8 +64,8 @@
  *
  * Returned Value:
  *   The frame buffer, or NULL if the display is not an initialized GRAM
- *   display, its format has no NuttX equivalent, a frame does not fit one
- *   draw or memory is short.
+ *   display, its bus does not send pixels by DMA, its format has no NuttX
+ *   equivalent, a frame does not fit one draw or memory is short.
  *
  ****************************************************************************/
 

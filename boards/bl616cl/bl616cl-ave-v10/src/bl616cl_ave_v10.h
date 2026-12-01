@@ -109,7 +109,8 @@ int bl616cl_ave_v10_audio_initialize(void);
  *
  * Description:
  *   Bring up the U10 panel on the DBI controller and register it as
- *   /dev/lcd0 (LCD_DEV) and /dev/fb0 (LCD_FRAMEBUFFER).
+ *   /dev/lcd0 (LCD_DEV) and /dev/fb0 (LCD_FRAMEBUFFER or
+ *   BL616CL_DISPLAY_FB).
  *
  * Input Parameters:
  *   None.

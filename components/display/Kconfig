@@ -16,6 +16,13 @@ config BL_COMPONENT_DISPLAY
 
 if BL_COMPONENT_DISPLAY
 
+config BL_COMPONENT_DISPLAY_FBDEV
+	bool
+	help
+	  Selected by the double-buffered frame buffer option of the chip
+	  (BL616CL_DISPLAY_FB). Builds nuttx/display_fbdev.c, the NuttX
+	  frame buffer front end of GRAM displays.
+
 config BL_COMPONENT_DISPLAY_PANEL_ST7789
 	bool
 

@@ -35,7 +35,7 @@
 #include "bl616cl_dbi.h"
 #include "display.h"
 #include "nuttx/display_lcddev.h"
-#ifdef CONFIG_BL616CL_AVE_V10_DISPLAY_FB
+#ifdef CONFIG_BL616CL_DISPLAY_FB
 #  include "nuttx/display_fbdev.h"
 #endif
 #include "panel/dcs/display_panel_dcs.h"
@@ -87,7 +87,7 @@
 #  define AVE_DISPLAY_ROTATION DISPLAY_ROTATION_0
 #endif
 
-#ifdef CONFIG_BL616CL_AVE_V10_DISPLAY_FB_DIRTY
+#ifdef CONFIG_BL616CL_DISPLAY_FB_DIRTY
 #  define AVE_DISPLAY_FB_DIRTY true
 #else
 #  define AVE_DISPLAY_FB_DIRTY false
@@ -141,7 +141,7 @@ static display_t g_display = DISPLAY_GRAM(&g_panel);
 
 static struct lcd_dev_s *g_lcd;
 
-#ifdef CONFIG_BL616CL_AVE_V10_DISPLAY_FB
+#ifdef CONFIG_BL616CL_DISPLAY_FB
 static struct fb_vtable_s *g_fb;
 #endif
 
@@ -195,7 +195,7 @@ void board_lcd_uninitialize(void)
   display_deinit(&g_display);
 }
 
-#ifdef CONFIG_BL616CL_AVE_V10_DISPLAY_FB
+#ifdef CONFIG_BL616CL_DISPLAY_FB
 int up_fbinitialize(int display)
 {
   int ret;
@@ -244,7 +244,7 @@ int bl616cl_ave_v10_display_initialize(void)
 #endif
 
 #if defined(CONFIG_VIDEO_FB) && defined(CONFIG_LCD_FRAMEBUFFER) || \
-    defined(CONFIG_BL616CL_AVE_V10_DISPLAY_FB)
+    defined(CONFIG_BL616CL_DISPLAY_FB)
   ret = fb_register(0, 0);
 #endif
 
