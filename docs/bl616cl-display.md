@@ -258,10 +258,71 @@ ID、FT6x36 touch ID）与上一次的触点对应。做法与 openvela 的 `dri
      停扫、交还；重新启动后第一次写某页之前，该页已经释放。
    - LVGL widgets、benchmark 跑完，monkey 长跑不复位、堆不增长，人工确认画面。
 
+## LVGL 版本
+
+开发清单里 `apps/graphics/lvgl/lvgl` 跟 `bouffalolab/vela-lvgl` 的 `trunk`：官方 LVGL v9.6.0
+（`80ca777e37`）加下面五个补丁，每个补丁一个提交。此前跟 openvela 的 LVGL 9.1 fork。
+
+| 补丁 | 来源 | 什么时候去掉 |
+|---|---|---|
+| `lv_nuttx_image_cache.c` 包含 `<unistd.h>`（用到 `gettid()`），否则链接失败 | openvela LVGL fork `e03ed8aa19` | 官方 `fb226c6b3d` 是同一修复，换到含它的 tag 时去掉 |
+| memdump 不再用 `MM_BACKTRACE_SEQNO` 宏和多余的初始化值，去掉 3 个 warning | openvela LVGL fork `14f19f7708` | 官方改掉之后 |
+| NuttX 触摸按整样本读：打开设备时查 `TSIOC_GETMAXPOINTS`，每次读 `SIZEOF_TOUCH_SAMPLE_S(最大点数)`，取第一个点；官方按一个点的长度读，遇到多点设备会把样本切开 | 本 SDK，照 openvela LVGL fork 的读法 | 官方改掉之后 |
+| NuttX 触摸读多点，见下 | 本 SDK | — |
+| 旋转识别的阈值默认值：识别器自己分配配置时没有设 `rotation_angle_rad_threshold`（为 0），双指一抖就判成旋转，捏合和双指滑动被它挤掉；改为设成 `LV_INDEV_DEF_GESTURE_ROTATION_THRESHOLD`（默认 200 mrad），和捏合识别器的做法一样 | 本 SDK | 官方修复之后（截至 2026-12-03 官方 master 未改） |
+
+apps 里对应改了两处：`graphics/lvgl/CMakeLists.txt` 只在 LVGL 树里有 `tests/cmake_nuttx` 时才加
+（官方树没有这个目录，Makefile 原本就是 `-include`）；`lvgldemo gestures` 运行 LVGL 的双指手势示例
+`lv_example_gestures()`（要打开 `LV_BUILD_EXAMPLES` 和 `LV_USE_GESTURE_RECOGNITION`）。
+
+**多点触摸**（`src/drivers/nuttx/lv_nuttx_touchscreen.c`，在 `LV_USE_GESTURE_RECOGNITION` 下）：
+最大点数大于 1 时，每次读一个整样本，字节数或 `npoints` 不对就丢掉这次读；带
+`TOUCH_ID_VALID` 和 `TOUCH_POS_VALID` 的点交给 LVGL 的手势识别（捏合、旋转、双指滑动）。手势识别
+只跟踪前两个手指，第三个起忽略。只有一个手指时指针跟着它走，与单点设备相同。第二根手指按下后，
+到所有手指抬起为止，LVGL 看不到按压：第一根手指按下的控件收到 `PRESS_LOST`（与手指滑出控件时
+相同，滑块停止拖动），不发 `RELEASED`、`CLICKED`，所以不会点击或切换控件；手势事件由驱动通过输入
+设备的事件回调转发给它，它被删除后不再转发。设备要在每个样本里列出全部当前触点（`touch_poll.c`
+如此）：上一样本还按着、这一样本里没有的触点，说明它的 `TOUCH_UP` 随设备缓冲丢掉的样本没了（读得
+太慢），驱动按抬起处理，识别器不会卡住；按着的触点全部换成新 ID 时，先结束旧手势，再按新手指找
+控件：读到了旧手指的抬起就照常抬起；抬起随丢掉的样本没了时，旧手指按着的控件按 `PRESS_LOST` 放开，
+不算点击。这部分不改 LVGL 核心。不开手势识别或最大点数为 1 时走单点路径（按整样本读、取第一个点）。
+
+**AVE-V10 `lvgl` 配置**：
+
+- LVGL 读 `/dev/input0`，打开板级 `BL616CL_AVE_V10_TOUCH_MULTI`，报全部触点。
+- 只开板级多点、不开 `LV_USE_GESTURE_RECOGNITION` 时，LVGL 按整样本读、只用第一个点，单指照常，
+  没有双指手势；只开手势识别时驱动查到最大点数为 1，走单点路径，手势不可用。
+- 打开 `LV_USE_GESTURE_RECOGNITION`（会 select `LV_USE_FLOAT`）和 `LV_BUILD_EXAMPLES`；链接时
+  只留下用到的示例。
+- 关掉 9.6 默认打开的 `LV_USE_CHECK_ARG`（公共 API 参数检查）和用不到的颜色格式
+  （RGB565_SWAPPED、I1、ARGB8888_PREMULTIPLIED、AL88、L8）。不再打开 FreeType：9.6 的 benchmark
+  没有 FreeType 场景。benchmark 自己 select 它要的 Montserrat 20、26 号字体。
+- 打开 `LV_USE_ASSERT_NULL`、`LV_USE_ASSERT_MALLOC`，断言失败走 NuttX `ASSERT`：apps 在
+  `LV_ASSERT_HANDLER_INCLUDE` 非空时把 `LV_ASSERT_HANDLER` 定义为 `ASSERT(0);`，9.6 把这个选项的
+  默认值改成了空串，所以配置里设为 `"assert.h"`（openvela fork 的默认值），并打开
+  `LV_DISABLE_ASSERT_HANDLER_INCLUDE_WARNING` 关掉 9.6 对这个旧选项的弃用提示。
+
+**升级 LVGL**：把 BL 补丁 rebase 到新的官方 tag，去掉官方已经带上的；用新 Kconfig 重新
+`vela savedefconfig`，核对 `.config`（9.6 的 savedefconfig 会去掉被 benchmark select 的字体、sysmon
+等，属正常）；检查新增的弃用提示；AVE `lvgl` 构建 0 warning，跑 benchmark、widgets、monkey 和
+双指手势。
+
+**回退到 openvela LVGL 9.1 fork**：先回退 vendor 里 AVE `lvgl` defconfig 的修改（选项是按 9.6
+设的，例如 9.1 benchmark 的 Span text 场景要 FreeType；9.1 fork 的触摸驱动本来就按
+`TSIOC_GETMAXPOINTS` 整样本读，板级多点开着也能读），再把开发清单这个 project 改回
+`apps_graphics_lvgl`。清单里同一路径换了 name，已有工作区直接 `repo sync` 会在这个 project
+上失败，要 `repo sync --force-sync apps/graphics/lvgl/lvgl`；它会删掉并重建该目录，本地分支和
+未提交的修改会丢，先备份（例如 `git bundle`）。
+
+**暂不可用**：官方 9.6 只有基本的 libuv 事件循环（`LV_USE_NUTTX_LIBUV`，还没有在 BL616CL 上跑过）；
+openvela fork 对它的扩展（vsync 备份定时器、uinput、鼠标）、远程控制（remote_ctrl）和 `lvctl` 官方
+没有，lvgldemo 的 libuv 分支在同时打开 `UINPUT_TOUCH` 或 `LV_USE_NUTTX_MOUSE` 时用到 fork 才有的
+字段。对外清单还跟 openvela LVGL fork，AVE `lvgl` 配置要用开发清单。
+
 ## 实板验证
 
 环境：BL616CL-AVE-V10，U10 接随附的 ST7796 320x480 屏（RGB565）与 GT911 触摸，WR 时钟
-约 26.7 MHz。
+约 26.7 MHz。除“LVGL 9.6”一段外，本节 LVGL 的数据都是 openvela LVGL 9.1 fork 时期测的。
 
 **画图与帧率**（`nsh-peripherals`，`mcu_display_test`）：
 
@@ -293,10 +354,10 @@ monkey 经 `/dev/utouch` 注入点击、长按和拖动）：
 | `nsh-peripherals` + LVGL + monkey（`-t 0x11 -s 320x480 --running-minutes 30`） | 30 分钟跑完，时间戳 0→1817 s 连续（没有复位），无错误日志；堆从 421308 到 422196 字节（峰值 425432），没有持续增长；结束后 sysmon 仍每 0.3 s 输出；单帧 render 平均 288 ms（KASAN、非全优化），flush 平均 12.7 ms、最大 15 ms |
 | `lvgl` 演示配置（全优化、无 KASAN）+ monkey 1 分钟 | render 平均 37 ms、最大 65 ms，flush 平均 12 ms、最大 13 ms，CPU 平均 41%，堆约 407 KB |
 
-`lvgl` 配置的 widgets 演示需要 Montserrat 12、18 号字体；benchmark 演示还需要 Montserrat 24
-和 FreeType（`LIB_FREETYPE` 依赖 `ARCH_SETJMP_H`），lvgldemo 的栈加到 36 KiB（有字体文件时
-FreeType 场景用到约 20 KiB）。这些都已打开，镜像 953888 字节（双缓冲 fb）。镜像不带 benchmark
-的字体和图片文件，FreeType、BIN 图片场景的结果无效。
+LVGL 9.1 时期，`lvgl` 配置的 widgets 演示需要 Montserrat 12、18 号字体，benchmark 演示还需要
+Montserrat 24 和 FreeType（`LIB_FREETYPE` 依赖 `ARCH_SETJMP_H`），lvgldemo 的栈加到 36 KiB（有字体
+文件时 FreeType 场景用到约 20 KiB），镜像 953888 字节（双缓冲 fb）；镜像不带 benchmark 的字体和
+图片文件，FreeType、BIN 图片场景的结果无效。9.6 的配置和大小见“LVGL 9.6”。
 
 **framebuffer**（`VIDEO_FB` + `LCD_FRAMEBUFFER`）：注册 `/dev/fb0`，整帧缓冲 307200
 字节；NuttX `fb` 示例画完 6 层矩形正常退出，LVGL 改用 fbdev（关 `LV_USE_NUTTX_LCD`）
@@ -373,6 +434,21 @@ LPWORK 提到 150 或 lvgldemo 降到 99 都是 21.0 / 21.1 ms，单帧多 0.7�
 的 P50 分别为 2.6、18.5、12.8 ms（默认时轮询正好排在 LVGL 读之前）。盲测手感后两者略好于默认，
 差别不明显，默认优先级没有改。
 
+**LVGL 9.6**（`lvgl` 配置；benchmark 和 monkey 的测量镜像另开 `LV_USE_LOG`，monkey 镜像再开
+`GRAPHICS_INPUT_MONKEY`；这两项测于多点触摸驱动最后几处修改之前的镜像，benchmark 不读触摸，monkey
+走单点路径，都不经过这部分代码）：
+
+- 构建 0 warning，`nuttx.bin` 910032 字节（9.1 时 953888）。LVGL 链入约 615 KB，9.1 时约 503 KB，
+  另有 FreeType 约 153 KB；其中多点触摸、手势识别和 gestures 示例共约 5 KB。
+- benchmark：同一块板、同一时段按 9.1 → 9.6 → 9.6 → 9.1 各跑一次。两版同名的 16 个场景平均，
+  9.1 两次都是 33.1 fps（每帧 24.9 ms），9.6 两次都是 39.9 fps（15.4、15.8 ms）。差别主要在
+  Rotated ARGB images（12 → 46–47 fps）、Containers with opa_layer（15 → 40 fps）、Containers、
+  Containers with opa 和 Multiple ARGB images；两版 benchmark 的同名场景内容不完全相同，只能说明
+  方向。benchmark 结束时堆 used 680036 字节（峰值约 727 KB），9.1 为约 679 KB（峰值约 734 KB）。
+- widgets 加 monkey 30 分钟（经 `/dev/utouch` 注入，走单点路径）：时间戳 0→1831 s 连续，没有错误
+  日志。冷启动堆 used 628408 字节，widgets 启动后 718176；之后每 5 分钟一次，在 723860–729948
+  之间，结束时 723928，峰值 734548，没有持续增长。
+
 **构建与裁剪**：Ai-M64P-32S-Kit `nsh`、`nsh-peripherals`、`wifi`、`ble`，AVE-V10 `nsh`、
 `nsh-peripherals`、`lvgl`，以及 AVE 上显示/触摸只开一个、都不开的三种组合全部构建通过，
 显示和触摸代码没有新增 warning（`wifi`、`ble` 全量构建里已有的 83 条 warning 都在
@@ -392,9 +468,13 @@ timer、wdt、i2s、i2c、dma、display；M64P：39 项）。
   没有实物验证；SPI 的 MOSI/MISO 交换照 SDK 板级初始化固定为不交换。
 - 读不回画面。AVE-V10 没有引出 TE，框架的 8080/SPI 屏路径也不等 TE，整屏快速换色
   （如 `fill`）时能看到横向撕裂。
-- AVE-V10 `lvgl` 配置用双缓冲 fb、刷新周期 20 ms，widgets 滑动帧间隔 P50 34.9 ms（约
+- AVE-V10 `lvgl` 配置用双缓冲 fb、刷新周期 20 ms，LVGL 9.1 时 widgets 滑动帧间隔 P50 34.9 ms（约
   29 fps），瓶颈是渲染。触摸轮询与 lvgldemo 同优先级，渲染期间读点要排队（读点间隔 P95
   回放约 43 ms、人工滑动约 76 ms）；拖动松手后惯性滚动先顿一下的问题尚未处理。
 - `/dev/input0` 默认只报一个点，打开多点后要按 `TSIOC_GETMAXPOINTS` 整样本读；坐标不随旋转；没有中断线，靠轮询（默认
   20 ms）。
+- 单点读法（关多点；或开多点、LVGL 不开手势识别）只看第一个点，多指按住时第一个点可能换成另一根
+  手指（录到的多点样本里按住期间换过 5 次，跳 69–235 像素），LVGL 会把这一跳当成拖动。实测关掉
+  手势识别时三指按住，页面偶尔滚回顶部，推测是这个原因。AVE `lvgl` 配置开了手势识别，第二根手指
+  按下后 LVGL 不再按压，不受影响。
 - DMA 通道固定分配，不支持运行时借还。

@@ -11,7 +11,7 @@ PSRAM。
 |---|---|
 | `nsh` | 基础控制台，与 `ai-m64p-32s-kit/nsh` 相同 |
 | `nsh-peripherals` | 本板外设测试：片内外设测试（crypto、dma、psram、rtc、timer、trng、wdt）、I2C0 与 `mcu_i2c_test`、NuttX `i2c` 工具、ES8388 音频（`/dev/audio/pcm0`、`/dev/audio/pcm_in0`）与 `mcu_i2s_test`、U10 屏（`/dev/lcd0`）和 GT911 触摸（`/dev/input0`）与 `mcu_display_test`；诊断项与 M64P 的同名配置相同（KASAN、canary、perfmon 等） |
-| `lvgl` | LVGL 演示：U10 屏（双缓冲 `/dev/fb0`，刷新周期 20 ms）和触摸、PSRAM 堆、`lvgldemo widgets` 和 `lvgldemo benchmark`，屏上显示帧率和 CPU 占用；不带 KASAN 等诊断项 |
+| `lvgl` | LVGL 9.6 演示：U10 屏（双缓冲 `/dev/fb0`，刷新周期 20 ms）和多点触摸（`/dev/input0`）、PSRAM 堆、`lvgldemo widgets`、`lvgldemo benchmark` 和双指手势示例 `lvgldemo gestures`，屏上显示帧率和 CPU 占用；不带 KASAN 等诊断项 |
 
 本板适用的外设测试统一加入 `nsh-peripherals`。GPIO、UART、SPI、PWM 测试需要空闲引脚
 或外接回环，本板没有，Kconfig 限定它们只在 Ai-M64P-32S-Kit 上编译。
@@ -110,6 +110,8 @@ ILI9486、ST77922（320x480），ST7789、ILI9341、GC9307、JD9853（240x320）
 I2C0 跑 100 kHz，与 ES8388 共用总线。默认只报一个点；打开 `BL616CL_AVE_V10_TOUCH_MULTI` 后
 `/dev/input0` 报芯片跟踪的全部触点（GT911 最多 5 点、FT6x36 最多 2 点），每个样本固定为最大点数
 长，读的一方先查 `TSIOC_GETMAXPOINTS` 再按整样本读（`mcu_display_test`、`getevent` 都这样读）。
+`lvgl` 配置打开了它，LVGL 开了 `LV_USE_GESTURE_RECOGNITION` 时用它识别双指手势；
+`nsh-peripherals` 没开。
 
 上板检查（`nsh-peripherals`）：
 
@@ -129,10 +131,12 @@ LVGL 演示（`lvgl`）：
 ```text
 lvgldemo widgets &
 lvgldemo benchmark &
+lvgldemo gestures &
 ```
 
-两个演示每次开机只能跑一个。benchmark 跑完在屏上显示各场景的汇总表；其中 FreeType 和
-BIN 图片场景要从文件系统读字体和图片，镜像里不带这些文件，这几个场景的结果无效。
+三个演示每次开机只能跑一个。benchmark 跑完在屏上显示各场景的汇总表。`gestures` 屏上是一个
+矩形：双指捏合缩放、双指旋转，双指滑动时显示方向和距离；LVGL 只跟踪前两个手指。LVGL 版本、
+补丁和多点触摸的行为见 `docs/bl616cl-display.md` 的“LVGL 版本”。
 
 框架、Kconfig 和实测结果见 `docs/bl616cl-display.md`，测试命令见
 `apps/mcu_peripheral_tests/display/README.md`。
