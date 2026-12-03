@@ -210,6 +210,9 @@ static int gt911_i2c_read(struct i2c_master_s *i2c, uint8_t *point_num,
     {
       uint8_t *p_data = &data_buf[i * 8];
 
+      /* Vela: also the track ID, which the SDK does not read */
+
+      touch_coord[i].id = p_data[1];
       touch_coord[i].coord_x = (uint16_t)p_data[3] << 8 | p_data[2];
       touch_coord[i].coord_y = (uint16_t)p_data[5] << 8 | p_data[4];
     }
@@ -226,6 +229,7 @@ static int gt911_i2c_read(struct i2c_master_s *i2c, uint8_t *point_num,
 const struct touch_chip_s g_touch_gt911 =
 {
   .name = "gt911",
+  .max_points = GT911_I2C_MAX_POINT,
   .init = gt911_i2c_init,
   .read = gt911_i2c_read,
 };

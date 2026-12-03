@@ -44,6 +44,12 @@
 #  error "Select the touch controller of U10"
 #endif
 
+#ifdef CONFIG_BL616CL_AVE_V10_TOUCH_MULTI
+#  define AVE_TOUCH_MULTI true
+#else
+#  define AVE_TOUCH_MULTI false
+#endif
+
 /****************************************************************************
  * Public Functions
  ****************************************************************************/
@@ -61,6 +67,7 @@ int bl616cl_ave_v10_touch_initialize(void)
     }
 
   ret = touch_poll_register(i2c, AVE_TOUCH_CHIP, "/dev/input0",
+                            AVE_TOUCH_MULTI,
                             CONFIG_BL616CL_AVE_V10_TOUCH_PERIOD);
   if (ret < 0)
     {

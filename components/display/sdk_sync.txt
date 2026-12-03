@@ -137,10 +137,13 @@ same     8f61f032f9a2cfa190cc96917acd39edbc4864aa bsp/common/display/simple_font
 same     08c0b6a21c9d1c3e63538aa48e1d19340630b76c bsp/common/display/simple_font/tools/generate_fonts.py components/display/simple_font/tools/generate_fonts.py
 ported   5b715af0e97c02f92430368608426ebafb6c3352 bsp/common/touch/ft6x36_i2c.c components/display/touch/touch_ft6x36.c
     a failed point read is an error (the SDK ignores the read result)
+    each point also gets its touch ID (YH high nibble), which the SDK does not read
 ported   443b3faaa670a490e1db016dd2231153fdb494ea bsp/common/touch/ft6x36_i2c.h components/display/touch/touch_ft6x36.c
 ported   d8f6b0f94dc6785de6066fb659fca87db13669f6 bsp/common/touch/gt911_i2c.c components/display/touch/touch_gt911.c
     only a ready frame counts, its low 4 bits are the points, and a failed point read is an error (the SDK takes the whole status byte as the count and ignores the read result)
+    each point also gets its track ID, which the SDK does not read
 ported   073ed7d7a3ff8416e097f20113d8d12ce91a1dcb bsp/common/touch/gt911_i2c.h components/display/touch/touch_gt911.c
 ported   f9a838a3d26c33951d93b325dde40cdf7ef09576 bsp/common/touch/touch.c components/display/touch/touch_poll.c
 ported   9cd7f57a10987d36f62faf0666bb12032a112d25 bsp/common/touch/touch.h components/display/touch/touch_poll.h
+    touch_coord_t also has the contact ID, for multi-touch
 skipped  485ac613d2316074fd6f93b214e3f7dcd57cb5a5 bsp/common/touch/touch_conf.h

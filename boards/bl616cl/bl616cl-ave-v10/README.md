@@ -107,7 +107,9 @@ ILI9486、ST77922（320x480），ST7789、ILI9341、GC9307、JD9853（240x320）
 `BL616CL_AVE_V10_TOUCH` 每 20 ms（`BL616CL_AVE_V10_TOUCH_PERIOD`）在低优先级工作队列里
 读一次触摸芯片，注册 `/dev/input0`。随附的屏用 GT911（地址 0x5D，开机日志打印
 `Touch Product ID: 0x00313139`）；FT6x36（0x38）可在 `Touch controller` 里选。
-I2C0 跑 100 kHz，与 ES8388 共用总线。
+I2C0 跑 100 kHz，与 ES8388 共用总线。默认只报一个点；打开 `BL616CL_AVE_V10_TOUCH_MULTI` 后
+`/dev/input0` 报芯片跟踪的全部触点（GT911 最多 5 点、FT6x36 最多 2 点），每个样本固定为最大点数
+长，读的一方先查 `TSIOC_GETMAXPOINTS` 再按整样本读（`mcu_display_test`、`getevent` 都这样读）。
 
 上板检查（`nsh-peripherals`）：
 

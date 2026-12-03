@@ -32,8 +32,8 @@ openvela 结构要求的地方改动（见 `components/display/README.md` 的“
 | `/dev/lcd0` | 纳入，已实测 | `PUTAREA`、`PUTRUN`、视频/plane/对齐查询、背光；读回不支持 |
 | `/dev/fb0` | 选项；AVE-V10 `lvgl` 配置用双缓冲 | 二选一：NuttX `lcd_framebuffer` 前端（单缓冲，`FBIO_UPDATE` 时同步刷到屏）；`nuttx/display_fbdev.c`（双缓冲，芯片选项 `BL616CL_DISPLAY_FB`，目前只实现 GRAM 屏，`FBIOPAN_DISPLAY` 后异步发送） |
 | 旋转 | 纳入 | 0/90/180/270，由框架按屏的 MADCTL 实现；实测只用了 0 |
-| GT911 触摸 | 纳入，已实测 | 轮询，单点，芯片原始坐标 |
-| FT6x36 触摸 | 纳入，只构建 | 同上 |
+| GT911 触摸 | 纳入，已实测 | 轮询，芯片原始坐标；`/dev/input0` 默认单点，可选多点（最多 5 点） |
+| FT6x36 触摸 | 纳入，只构建 | 同上，多点最多 2 点 |
 | TE 同步、读屏 ID | 不支持 | AVE-V10 没有引出 TE、RD |
 | 硬件 DPI/RGB 视频输出 | 不支持 | BL616CL 没有 DPU；框架的 scanout 核心只为编译需要带入，video 屏接 `/dev/fb0` 的要求见“新芯片接 video 屏” |
 
@@ -135,7 +135,7 @@ CH4–CH7 只有 16 字节，DBI 用 INCR4、门限 3。SPI 用 INCR4、FIFO 门
 | `BL_COMPONENT_TOUCH_GT911/FT6X36` | — | 无菜单，由板级触摸芯片选项 select |
 
 AVE-V10 的板级选项（`BL616CL_AVE_V10_DISPLAY`、屏模组、WR 时钟、旋转、
-`BL616CL_AVE_V10_TOUCH`、触摸芯片、轮询周期）见板级 README。上层选项：`LCD_DEV` 注册
+`BL616CL_AVE_V10_TOUCH`、触摸芯片、轮询周期、多点）见板级 README。上层选项：`LCD_DEV` 注册
 `/dev/lcd0`；`VIDEO_FB` 加 `LCD_FRAMEBUFFER` 注册 `/dev/fb0`。不选 `LCD_FRAMEBUFFER` 时可以
 打开 `BL616CL_DISPLAY_FB`，板级用 `display_fbdev.c` 注册双缓冲的 `/dev/fb0`；子项
 `BL616CL_DISPLAY_FB_DIRTY` 只发更新过的行。`VIDEO_FB` 在 `DRIVERS_VIDEO` 菜单下，两项都要
@@ -192,11 +192,28 @@ LVGL 只经 `/dev/fb0` 写屏。
 - video 屏的路径还没有实现，遇到 video 屏初始化报错，不注册 `/dev/fb0`；接入要求见“新芯片接
   video 屏”。
 
-**`/dev/input0`**（`touch/touch_poll.c`）：LPWORK 每个周期读一次芯片，取一个点；新接触报
-`TOUCH_DOWN`，位置变化报 `TOUCH_MOVE`，接触消失报 `TOUCH_UP`，位置不变不报。坐标是
-芯片原始坐标，不随屏的旋转变换（与 SDK 相同）。芯片读写照 SDK：GT911 不改写配置，
+**`/dev/input0`**（`touch/touch_poll.c`）：LPWORK 每个周期读一次芯片，默认取一个点
+（`TSIOC_GETMAXPOINTS` 为 1）；新接触报 `TOUCH_DOWN`，位置变化报 `TOUCH_MOVE`，接触消失报
+`TOUCH_UP`，位置不变不报。坐标是芯片原始坐标，不随屏的旋转变换（与 SDK 相同）。芯片读写照 SDK：GT911 不改写配置，
 读状态寄存器后读点、清状态；FT6x36 读 `TD_STATUS` 和最多两个点。I2C 用 100 kHz（SDK
 为 200 kHz，BL616CL I2C 驱动只支持 100、400 kHz）。
+
+**多点**（板级选项，AVE-V10 为 `BL616CL_AVE_V10_TOUCH_MULTI`，默认关）：仍是 `/dev/input0`，
+改为读芯片报的全部触点（GT911 最多 5 个，FT6x36 最多 2 个），按芯片给的触点 ID（GT911 track
+ID、FT6x36 touch ID）与上一次的触点对应。做法与 openvela 的 `drivers/input/goldfish_events.c`
+相同：一个节点，样本固定长度。
+
+- `TSIOC_GETMAXPOINTS` 返回芯片的最大点数。每个样本都是 `SIZEOF_TOUCH_SAMPLE_S(最大点数)` 字节，
+  `npoints` 固定为最大点数，没用到的槽 `flags` 为 0。NuttX 上半部按写入长度存、按读取长度取，
+  缓冲积压或溢出时按字节丢，样本长短不一就会读错位，所以不按实际点数写。
+- 一个样本先按芯片给的顺序放当前全部触点（新 ID 报 `TOUCH_DOWN`，已有的报 `TOUCH_MOVE`），
+  再放本次消失的触点（`TOUCH_UP`，坐标为最后位置）；触点和位置都没变时不发。消失的和当前的
+  合起来超过最大点数时拆成两个样本：先发留下的和消失的，再发当前全部。
+- 读的一方先查 `TSIOC_GETMAXPOINTS`，再按 `SIZEOF_TOUCH_SAMPLE_S(最大点数)` 读；只要一个点时取
+  `point[0]`，它是芯片列出的第一个触点。例外是拆成两个样本时，第一个样本里只有留下的和消失的
+  触点，`point[0]` 可能是 `TOUCH_UP`，新触点在第二个样本里。`mcu_display_test`、NuttX `getevent`
+  按最大点数读，开不开多点都能读。按 `sizeof(struct touch_sample_s)` 读的程序（如 apps 的
+  `examples/touchscreen`）在打开多点后会把一个样本切成几段读，不能用。
 
 ## 新芯片接 video 屏
 
@@ -378,5 +395,6 @@ timer、wdt、i2s、i2c、dma、display；M64P：39 项）。
 - AVE-V10 `lvgl` 配置用双缓冲 fb、刷新周期 20 ms，widgets 滑动帧间隔 P50 34.9 ms（约
   29 fps），瓶颈是渲染。触摸轮询与 lvgldemo 同优先级，渲染期间读点要排队（读点间隔 P95
   回放约 43 ms、人工滑动约 76 ms）；拖动松手后惯性滚动先顿一下的问题尚未处理。
-- 触摸只报一个点，坐标不随旋转；没有中断线，靠轮询（默认 20 ms）。
+- `/dev/input0` 默认只报一个点，打开多点后要按 `TSIOC_GETMAXPOINTS` 整样本读；坐标不随旋转；没有中断线，靠轮询（默认
+  20 ms）。
 - DMA 通道固定分配，不支持运行时借还。

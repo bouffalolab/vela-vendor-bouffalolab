@@ -133,7 +133,8 @@ int bl616cl_ave_v10_display_initialize(void);
  *
  * Description:
  *   Register the U10 touch controller on I2C0 as /dev/input0, polled
- *   every CONFIG_BL616CL_AVE_V10_TOUCH_PERIOD milliseconds.
+ *   every CONFIG_BL616CL_AVE_V10_TOUCH_PERIOD milliseconds; it reports
+ *   every contact with CONFIG_BL616CL_AVE_V10_TOUCH_MULTI.
  *
  * Input Parameters:
  *   None.

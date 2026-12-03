@@ -47,6 +47,7 @@
  */
 
 #define FT6X36_I2C_FREQ             100000
+#define FT6X36_I2C_MAX_POINT        2
 
 #define FT6X36_DEV_MODE_REG     0x00
 #define FT6X36_TD_STAT_REG      0x02 /* Number of active touch points */
@@ -166,6 +167,11 @@ static int ft6x36_i2c_read(struct i2c_master_s *i2c, uint8_t *point_num,
       return -1;
     }
 
+  /* Vela: also the touch ID (high nibble of YH), which the SDK does not
+   * read.
+   */
+
+  touch_coord[0].id = data_buf[3] >> 4;
   touch_coord[0].coord_x = (data_buf[1] & FT6X36_MSB_MASK) << 8 |
                            (data_buf[2] & FT6X36_LSB_MASK);
   touch_coord[0].coord_y = (data_buf[3] & FT6X36_MSB_MASK) << 8 |
@@ -181,6 +187,7 @@ static int ft6x36_i2c_read(struct i2c_master_s *i2c, uint8_t *point_num,
           return -1;
         }
 
+      touch_coord[1].id = data_buf[3] >> 4;
       touch_coord[1].coord_x = (data_buf[1] & FT6X36_MSB_MASK) << 8 |
                                (data_buf[2] & FT6X36_LSB_MASK);
       touch_coord[1].coord_y = (data_buf[3] & FT6X36_MSB_MASK) << 8 |
@@ -198,6 +205,7 @@ static int ft6x36_i2c_read(struct i2c_master_s *i2c, uint8_t *point_num,
 const struct touch_chip_s g_touch_ft6x36 =
 {
   .name = "ft6x36",
+  .max_points = FT6X36_I2C_MAX_POINT,
   .init = ft6x36_i2c_init,
   .read = ft6x36_i2c_read,
 };

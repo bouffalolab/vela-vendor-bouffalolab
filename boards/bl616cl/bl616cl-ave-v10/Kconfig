@@ -179,4 +179,15 @@ config BL616CL_AVE_V10_TOUCH_PERIOD
 	---help---
 		Interval between two reads of the touch point.
 
+config BL616CL_AVE_V10_TOUCH_MULTI
+	bool "Report every contact (multi-touch)"
+	default n
+	---help---
+		/dev/input0 reports every contact the controller tracks (GT911 5,
+		FT6x36 2) with its contact ID instead of one point. Every sample
+		is then that many points long, so readers must read
+		SIZEOF_TOUCH_SAMPLE_S(TSIOC_GETMAXPOINTS) bytes at a time. LVGL
+		reads whole samples and needs LV_USE_GESTURE_RECOGNITION to use
+		more than the first point.
+
 endif # BL616CL_AVE_V10_TOUCH
