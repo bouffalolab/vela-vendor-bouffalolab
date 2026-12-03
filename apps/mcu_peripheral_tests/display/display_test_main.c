@@ -42,6 +42,7 @@
 #define DISPLAY_TEST_TARGET      10    /* Half size of a touch target */
 #define DISPLAY_TEST_TOUCH_ERR   20    /* Allowed tap error, px (~3 mm) */
 #define DISPLAY_TEST_TOUCH_WAIT  15000 /* Wait for a touch, ms */
+#define DISPLAY_TEST_TOUCH_POINTS 10   /* Most points of a touch sample */
 #define DISPLAY_TEST_RACE_DRAWS  200   /* Draws per thread, concurrent */
 
 #define RGB565_BLACK   0x0000
@@ -498,15 +499,24 @@ static int display_concurrent(struct display_test_s *t)
 }
 
 #ifdef CONFIG_INPUT_TOUCHSCREEN
-/* Wait for one touch sample; returns its flags, 0 on timeout or a negated
- * errno value.
+/* Wait for one touch sample; returns the flags of its first point, 0 on
+ * timeout or a negated errno value. A multi-point device sends samples of
+ * TSIOC_GETMAXPOINTS points, so one whole sample is read.
  */
 
 static int display_touch_read(int fd, int timeout_ms, int *x, int *y)
 {
-  struct touch_sample_s sample;
+  uint8_t buf[SIZEOF_TOUCH_SAMPLE_S(DISPLAY_TEST_TOUCH_POINTS)];
+  FAR struct touch_sample_s *sample = (FAR struct touch_sample_s *)buf;
   struct pollfd pfd;
+  uint8_t maxpoint = 1;
   int ret;
+
+  if (ioctl(fd, TSIOC_GETMAXPOINTS, (unsigned long)((uintptr_t)&maxpoint))
+      < 0 || maxpoint == 0 || maxpoint > DISPLAY_TEST_TOUCH_POINTS)
+    {
+      return -ENOTSUP;
+    }
 
   pfd.fd = fd;
   pfd.events = POLLIN;
@@ -517,19 +527,19 @@ static int display_touch_read(int fd, int timeout_ms, int *x, int *y)
       return ret < 0 ? -errno : 0;
     }
 
-  ret = read(fd, &sample, sizeof(sample));
-  if (ret < (int)sizeof(sample))
+  ret = read(fd, buf, SIZEOF_TOUCH_SAMPLE_S(maxpoint));
+  if (ret < (int)SIZEOF_TOUCH_SAMPLE_S(maxpoint))
     {
       return ret < 0 ? -errno : -EIO;
     }
 
-  *x = sample.point[0].x;
-  *y = sample.point[0].y;
+  *x = sample->point[0].x;
+  *y = sample->point[0].y;
   printf("  touch %s%s%s x=%d y=%d\n",
-         sample.point[0].flags & TOUCH_DOWN ? "DOWN" : "",
-         sample.point[0].flags & TOUCH_MOVE ? "MOVE" : "",
-         sample.point[0].flags & TOUCH_UP ? "UP" : "", *x, *y);
-  return sample.point[0].flags;
+         sample->point[0].flags & TOUCH_DOWN ? "DOWN" : "",
+         sample->point[0].flags & TOUCH_MOVE ? "MOVE" : "",
+         sample->point[0].flags & TOUCH_UP ? "UP" : "", *x, *y);
+  return sample->point[0].flags;
 }
 
 /* One contact: wait for DOWN, follow MOVEs until UP. Returns the number of

@@ -3,7 +3,7 @@
 `display_test_main.c` 编译为独立的 NSH 命令 `mcu_display_test`。测试只用公共接口：
 `/dev/lcd0` 的 LCD 字符设备 ioctl（`LCDDEVIO_GETVIDEOINFO`、`GETPLANEINFO`、
 `GETAREAALIGN`、`PUTAREA`、`PUTRUN`）和 `/dev/input0` 的 touchscreen 读取，不调用显示框架
-或 DBI 总线的接口。
+或 DBI 总线的接口。触摸先查 `TSIOC_GETMAXPOINTS`，按整样本读、取第一个点，板级开不开多点都能用。
 
 ## 背景与边界
 
