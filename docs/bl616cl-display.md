@@ -261,7 +261,7 @@ ID、FT6x36 touch ID）与上一次的触点对应。做法与 openvela 的 `dri
 ## LVGL 版本
 
 开发清单里 `apps/graphics/lvgl/lvgl` 跟 `bouffalolab/vela-lvgl` 的 `trunk`：官方 LVGL v9.6.0
-（`80ca777e37`）加下面五个补丁，每个补丁一个提交。此前跟 openvela 的 LVGL 9.1 fork。
+（`80ca777e37`）加下面的补丁，每个补丁一个提交。此前跟 openvela 的 LVGL 9.1 fork。
 
 | 补丁 | 来源 | 什么时候去掉 |
 |---|---|---|
@@ -270,10 +270,18 @@ ID、FT6x36 touch ID）与上一次的触点对应。做法与 openvela 的 `dri
 | NuttX 触摸按整样本读：打开设备时查 `TSIOC_GETMAXPOINTS`，每次读 `SIZEOF_TOUCH_SAMPLE_S(最大点数)`，取第一个点；官方按一个点的长度读，遇到多点设备会把样本切开 | 本 SDK，照 openvela LVGL fork 的读法 | 官方改掉之后 |
 | NuttX 触摸读多点，见下 | 本 SDK | — |
 | 旋转识别的阈值默认值：识别器自己分配配置时没有设 `rotation_angle_rad_threshold`（为 0），双指一抖就判成旋转，捏合和双指滑动被它挤掉；改为设成 `LV_INDEV_DEF_GESTURE_ROTATION_THRESHOLD`（默认 200 mrad），和捏合识别器的做法一样 | 本 SDK | 官方修复之后（截至 2026-12-03 官方 master 未改） |
+| libuv 刷新请求不丢：fb 可写回调原来在刷新结束后才清 `polling`，刷新进行中产生的请求（如 `REFR_READY` 回调里改控件）被丢掉，要等下一个无关的请求；改为刷新前清，请求如果在区域画完之前产生（布局更新）且已无待画区域，就不再多刷一次 | 本 SDK（openvela fork 相同） | 官方修复之后 |
+| 事件模式下多点触摸不预读：libuv 只在 fd 可读时读，`continue_reading` 不起作用，预读进驱动内存的最后一个样本（如捏合的抬手）要等下一次触摸；事件模式下每次只读一个样本，fd 里还有数据时 poll 会再触发 | 本 SDK | 官方修复之后 |
+| `LV_USE_NUTTX_LIBUV` 只在打开 `LIBUV` 时可选（写成 prompt 条件：写成 `depends on` 生成的 `lv_conf_internal.h` 会 `#error`） | openvela fork `a8ef751dab` | 官方加上之后 |
+| libuv vsync 备份定时器：有 vsync 订阅者而 fb 不报 vsync 时，每 `LV_NUTTX_VSYNC_TIMER_PERIOD`（默认 33 ms）发一次；真 vsync 到来时重置计时（fork 不重置，两者会在同一周期都发） | openvela fork `12c005c923`，改了重置 | — |
+| libuv 读 uinput（`/dev/utouch`，monkey 用）和鼠标；官方开 libuv 再开 `UINPUT_TOUCH` 编不过 | openvela fork `a3efb1d7fc`、`86339ebb73` | — |
+| argparse（cofyc/argparse，MIT）、profiler 清缓冲、重绘区域高亮的运行时开关、remote_ctrl（不含 `perf` 子命令）、libuv 控制管道：`lvctl` 用 | openvela fork（作者与来源 SHA 见各提交） | — |
 
 apps 里对应改了两处：`graphics/lvgl/CMakeLists.txt` 只在 LVGL 树里有 `tests/cmake_nuttx` 时才加
 （官方树没有这个目录，Makefile 原本就是 `-include`）；`lvgldemo gestures` 运行 LVGL 的双指手势示例
-`lv_example_gestures()`（要打开 `LV_BUILD_EXAMPLES` 和 `LV_USE_GESTURE_RECOGNITION`）。
+`lv_example_gestures()`（要打开 `LV_BUILD_EXAMPLES` 和 `LV_USE_GESTURE_RECOGNITION`）。另外
+`LV_ASSERT_HANDLER_INCLUDE` 为空或未设时不再加 `ASSERT(0)`（CMake 原来把未定义的变量名当字符串比较，
+和 Makefile 不一致）。lvgldemo 的 libuv 分支和 `graphics/lvctl` 不用改。
 
 **多点触摸**（`src/drivers/nuttx/lv_nuttx_touchscreen.c`，在 `LV_USE_GESTURE_RECOGNITION` 下）：
 最大点数大于 1 时，每次读一个整样本，字节数或 `npoints` 不对就丢掉这次读；带
@@ -292,6 +300,7 @@ apps 里对应改了两处：`graphics/lvgl/CMakeLists.txt` 只在 LVGL 树里�
 - LVGL 读 `/dev/input0`，打开板级 `BL616CL_AVE_V10_TOUCH_MULTI`，报全部触点。
 - LPWORK 优先级 150、lvgldemo 100：GT911 轮询在 LPWORK 里，渲染时不用等 lvgldemo 让出 CPU（见
   “实板验证”的“触摸读点”）。
+- 用 libuv 事件模式（`LIBUV`、`LV_USE_NUTTX_LIBUV`、`PIPES`、`TLS_TASK_NELEM=1`），见下。
 - 只开板级多点、不开 `LV_USE_GESTURE_RECOGNITION` 时，LVGL 按整样本读、只用第一个点，单指照常，
   没有双指手势；只开手势识别时驱动查到最大点数为 1，走单点路径，手势不可用。
 - 打开 `LV_USE_GESTURE_RECOGNITION`（会 select `LV_USE_FLOAT`）和 `LV_BUILD_EXAMPLES`；链接时
@@ -316,10 +325,31 @@ apps 里对应改了两处：`graphics/lvgl/CMakeLists.txt` 只在 LVGL 树里�
 上失败，要 `repo sync --force-sync apps/graphics/lvgl/lvgl`；它会删掉并重建该目录，本地分支和
 未提交的修改会丢，先备份（例如 `git bundle`）。
 
-**暂不可用**：官方 9.6 只有基本的 libuv 事件循环（`LV_USE_NUTTX_LIBUV`，还没有在 BL616CL 上跑过）；
-openvela fork 对它的扩展（vsync 备份定时器、uinput、鼠标）、远程控制（remote_ctrl）和 `lvctl` 官方
-没有，lvgldemo 的 libuv 分支在同时打开 `UINPUT_TOUCH` 或 `LV_USE_NUTTX_MOUSE` 时用到 fork 才有的
-字段。对外清单还跟 openvela LVGL fork，AVE `lvgl` 配置要用开发清单。
+**libuv 事件模式**：lvgldemo 在 libuv 循环里跑 LVGL。刷新定时器被删掉，只有出现刷新请求时才等
+fb 可写再刷新，画面和对象都不变时不刷新；触摸 fd 可读时才读，按住期间 LVGL 仍按
+`LV_DEF_REFR_PERIOD` 读（长按计时要用，9.6 的行为）。刷新请求来自失效区，也来自布局变化：label
+改文本这类布局变化即使对象不可见也发请求，这时刷新是空的，而且每个请求各刷一次，不像定时器模式
+每 20 ms 合并一次（数据见实板验证）。GT911 仍由 `touch_poll` 在 LPWORK 上每 20 ms
+读，所以 LPWORK 优先级在两种模式下都起作用。
+
+- 打开：`LIBUV`、`LV_USE_NUTTX_LIBUV`、`PIPES`（uv loop 初始化要建 pipe）、`TLS_TASK_NELEM=1`（flat
+  build 下 libuv 要求不为 0）。和定时器模式相比，AVE `lvgl` 的 `nuttx.bin` 910224 → 940816 字节
+  （+30592，`.text` +24572、`.rodata` +6016）；静态 RAM（`.data` + `.bss`）+128 字节；堆在 widgets 页
+  716592 → 721588 字节、benchmark 结束后 679956 → 684972 字节，都多约 5 KB；lvgldemo 栈峰值
+  5.8 → 6.6 KB，栈大小不用改。
+- 回到定时器模式：从 `lvgl` 的 defconfig 去掉这四项，`vela clean` 后重建。
+- `lvctl`（remote_ctrl 的命令行客户端）只用于诊断：另开 `LV_USE_ARGPARSE`、`LV_USE_REMOTE_CTRL`、
+  `GRAPHICS_LVCTL`、`LV_USE_LOG`（命令结果打在 LVGL 日志里）、`NET`、`NET_LOCAL`（本地 socket
+  `LV_NUTTX_CONTROL_PIPE_NAME`，默认 `/tmp/lvgl-control`）和 `NETDEV_LATEINIT`（开 `NET` 后 NuttX
+  开机会调芯片层的 `riscv_netinitialize()`，BL616CL 没有，网卡由 bringup 自己注册）；存截图另开
+  `LV_USE_SNAPSHOT`、`FS_TMPFS`。这样 `nuttx.bin` 约 1084 KB（不开 `LV_USE_LOG` 约 1026 KB）。9.6 的状态、事件码等数值和 fork 9.1
+  不同，脚本里写死的数字要按 9.6 改。
+- `snapshot save`、`obj --snapshot-path` 写文件要有 LVGL 文件系统驱动，例如 `LV_USE_FS_POSIX` 加
+  `LV_FS_POSIX_LETTER=65`；再设 `LV_FS_DEFAULT_DRIVER_LETTER=65`，路径就可以不带 `A:`。`profiler`
+  子命令要 `LV_USE_PROFILER_BUILTIN`，`LV_PROFILER_INCLUDE` 用默认值即可。开机就记录会在缓冲满时自动刷出、
+  刷屏，关掉 `LV_PROFILER_BUILTIN_DEFAULT_ENABLE`，用 `lvctl profiler --enable 1` 再开。`obj` 的长
+  命令超过 NSH 默认的 80 字符、7 个参数，诊断配置里调大 `NSH_LINELEN`、`NSH_MAXARGUMENTS`。
+- 对外清单还跟 openvela LVGL fork，AVE `lvgl` 配置要用开发清单。
 
 ## 实板验证
 
@@ -458,6 +488,34 @@ LVGL 9.6 上同一个测量镜像运行时切换 LPWORK 优先级（各 2 次开
   日志。冷启动堆 used 628408 字节，widgets 启动后 718176；之后每 5 分钟一次，在 723860–729948
   之间，结束时 723928，峰值 734548，没有持续增长。
 
+**libuv 事件模式与 LPWORK**（LVGL 9.6，一个测量镜像，开机时用环境变量选定时器或 libuv、用命令改
+LPWORK 优先级，三种模式按 A B C C B A 各开机 2 次；A = LPWORK 100 + 定时器，B = 150 + 定时器，
+C = 150 + libuv；单独镜像之间代码布局不同，渲染时间可差 5–10%，所以不跨镜像比）：
+
+| | A | B | C |
+|---|---|---|---|
+| benchmark 渲染期间读点间隔 P50 / P95 | 47.5 / 56.5 ms | 21.0 / 21.1 ms | 21.0 / 21.2 ms |
+| 回放滑动读点间隔 P50 / P95 | 42.3 / 46.0 ms | 21.0 / 21.1 ms | 21.0 / 21.1 ms |
+| 回放滑动显示帧间隔 P50 / P95 | 42.5 / 54.0–65.4 ms | 44.2 / 53.7–54.2 ms | 41.1 / 45.9–46.0 ms |
+| benchmark 16 个场景平均送屏帧率 | 37.1 fps | 36.7 fps | 37.1 fps |
+| benchmark 结束页（无动画）系统 CPU | 14.0% | 14.0% | 9.8% |
+| widgets 页（隐藏 tab 有动画）刷新次数 / 系统 CPU | 未测 | 48 次/s / 14.4% | 55 次/s / 17.5% |
+
+- benchmark 结果表的 FPS 按每次刷新计数。定时器模式开着 sysmon 性能监视时刷新定时器不暂停，每
+  20 ms 刷新一次，没东西画也算一帧，所以 Containers 一类场景在定时器模式下显示约 46 fps，实际送屏
+  约 27 fps；libuv 只在有变化时刷新，两者相同。两种模式比较要看实际送屏帧数（上表用
+  `LV_USE_PERF_MONITOR_LOG_MODE` 的 `redraw_cnt`）。
+- 逐场景送屏帧率 C 比 B 在 −2.6%（Rotated ARGB images）到 +11.1%（Moving wallpaper）之间；B 比 A
+  在 Moving wallpaper、Containers with opa_layer、Containers with scrolling、Widgets demo 上低
+  3.2–9.3%（读点抢在渲染前面，帧错过 20 ms 节拍），C 把这几项拉回到 A 的水平。
+- benchmark 结束页没有动画：libuv 不刷新、不读触摸，定时器模式每 20 ms 空刷新一次，libuv 的
+  CPU 低约 4 个百分点。widgets 页隐藏 tab 里的动画每 20 ms 改 label 文本，看不见但会发刷新请求：
+  libuv 逐个请求刷新（约 55 次/s，全是空刷新），定时器模式 20 ms 合并一次（48 次/s），libuv 的 CPU
+  反而高约 3 个百分点。这是 libuv 按请求刷新的固有表现。CPU 是 `/proc/cpuload`，widgets 页两种模式
+  各开机 4 次（定时器模式 12.6–16.8%，开机之间波动较大）。
+- 回放走 monkey 经 `/dev/utouch` 注入（libuv 下由 uinput 读），不经过 GT911，抬手到首帧只能用手指
+  实测。
+
 **构建与裁剪**：Ai-M64P-32S-Kit `nsh`、`nsh-peripherals`、`wifi`、`ble`，AVE-V10 `nsh`、
 `nsh-peripherals`、`lvgl`，以及 AVE 上显示/触摸只开一个、都不开的三种组合全部构建通过，
 显示和触摸代码没有新增 warning（`wifi`、`ble` 全量构建里已有的 83 条 warning 都在
@@ -485,4 +543,13 @@ timer、wdt、i2s、i2c、dma、display；M64P：39 项）。
   手指（录到的多点样本里按住期间换过 5 次，跳 69–235 像素），LVGL 会把这一跳当成拖动。实测关掉
   手势识别时三指按住，页面偶尔滚回顶部，推测是这个原因。AVE `lvgl` 配置开了手势识别，第二根手指
   按下后 LVGL 不再按压，不受影响。
+- libuv 事件模式下，旧手指抬起和新手指落下出现在同一次 20 ms 轮询里、之后新手指不动时，驱动保留的
+  那个样本要等下一个样本才转换，新手指的按下晚到（定时器模式没有这个问题）；需要的条件很少见，
+  没有处理。
+- libuv 初始化中途失败或 `lv_nuttx_uv_deinit()` 之后，已注册的显示事件回调和定时器恢复回调不撤销，
+  同一个显示和输入设备不能再初始化一次（9.6 和 fork 都如此）；lvgldemo 不退出，不受影响。
+- remote_ctrl 拒绝删除 LVGL 自己持有的屏、层、sysmon 标签和刷新、输入、动画、sysmon 定时器；应用、
+  驱动或控件（gif、monkey 等）持有的对象和定时器删掉后会留下它们手里的悬空指针，由使用者负责。
+  控制管道接受本机任意进程的连接。
+- AVE-V10 没有 TE，订阅 vsync 时只有备份定时器在发；鼠标只编译过，没有实物验证。
 - DMA 通道固定分配，不支持运行时借还。
