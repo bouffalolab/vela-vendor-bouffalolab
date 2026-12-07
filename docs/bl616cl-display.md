@@ -290,6 +290,8 @@ apps 里对应改了两处：`graphics/lvgl/CMakeLists.txt` 只在 LVGL 树里�
 **AVE-V10 `lvgl` 配置**：
 
 - LVGL 读 `/dev/input0`，打开板级 `BL616CL_AVE_V10_TOUCH_MULTI`，报全部触点。
+- LPWORK 优先级 150、lvgldemo 100：GT911 轮询在 LPWORK 里，渲染时不用等 lvgldemo 让出 CPU（见
+  “实板验证”的“触摸读点”）。
 - 只开板级多点、不开 `LV_USE_GESTURE_RECOGNITION` 时，LVGL 按整样本读、只用第一个点，单指照常，
   没有双指手势；只开手势识别时驱动查到最大点数为 1，走单点路径，手势不可用。
 - 打开 `LV_USE_GESTURE_RECOGNITION`（会 select `LV_USE_FLOAT`）和 `LV_BUILD_EXAMPLES`；链接时
@@ -426,13 +428,20 @@ memset 213 / 62 MB/s，memcpy 134 / 43 MB/s，LVGL 渲染同一场景 15.9 / 20.
 29%）；cache clean 和 DMA 送屏两处一样快（8080 总线是瓶颈）。双缓冲 fb 的两页共 600 KiB，SRAM
 放不下。
 
-**触摸读点**：GT911 轮询在 LPWORK 里，默认优先级 100，与 lvgldemo 相同，渲染时要排队。渲染
-期间读点间隔 P50 / P95：`/dev/lcd0` FULL 49.4 / 57.3 ms，双缓冲 fb（20 ms）35.0 / 42.6 ms；把
+**触摸读点**：GT911 轮询在 LPWORK 里。LPWORK 原来是 100，与 lvgldemo 相同，渲染时要排队。以下
+是 LVGL 9.1 时的数据。渲染期间读点间隔 P50 / P95：`/dev/lcd0` FULL 49.4 / 57.3 ms，双缓冲 fb（20 ms）35.0 / 42.6 ms；把
 LPWORK 提到 150 或 lvgldemo 降到 99 都是 21.0 / 21.1 ms，单帧多 0.7–1.2 ms。monkey 经
 `/dev/utouch` 注入，不经过 GT911 轮询，测不到这一项。人工上下滑动（每种 35–74 次抬手）：渲染
 期间读点间隔 P95 默认 76.1 ms，LPWORK 150、lvgldemo 99 都是 23.0 ms；从驱动报抬手到 LVGL 读到
 的 P50 分别为 2.6、18.5、12.8 ms（默认时轮询正好排在 LVGL 读之前）。盲测手感后两者略好于默认，
-差别不明显，默认优先级没有改。
+差别不明显。
+
+LVGL 9.6 上同一个测量镜像运行时切换 LPWORK 优先级（各 2 次开机，交替测）：benchmark 渲染期间读点
+间隔 P50 / P95 在 100 时为 47.5 / 56.5 ms，150 时为 21.0 / 21.1 ms；widgets 回放滑动时为
+42.3 / 46.0 ms 和 21.0 / 21.1 ms。150 的代价是读点（一次 0.6–0.7 ms）抢在渲染前面：回放时显示帧
+间隔 P50 42.5 → 44.2 ms，benchmark 帧间隔 P95 51.8 → 53.3 ms。运行时 LPWORK 只执行
+`touch_poll` 的读点。`lvgl` 配置因此把 LPWORK 提到 150（与 M64P `wifi` 相同），lvgldemo 保持
+100；只降 lvgldemo 到 99 也能达到同样的读点间隔，但只对这一个应用有效。
 
 **LVGL 9.6**（`lvgl` 配置；benchmark 和 monkey 的测量镜像另开 `LV_USE_LOG`，monkey 镜像再开
 `GRAPHICS_INPUT_MONKEY`；这两项测于多点触摸驱动最后几处修改之前的镜像，benchmark 不读触摸，monkey
@@ -469,8 +478,7 @@ timer、wdt、i2s、i2c、dma、display；M64P：39 项）。
 - 读不回画面。AVE-V10 没有引出 TE，框架的 8080/SPI 屏路径也不等 TE，整屏快速换色
   （如 `fill`）时能看到横向撕裂。
 - AVE-V10 `lvgl` 配置用双缓冲 fb、刷新周期 20 ms，LVGL 9.1 时 widgets 滑动帧间隔 P50 34.9 ms（约
-  29 fps），瓶颈是渲染。触摸轮询与 lvgldemo 同优先级，渲染期间读点要排队（读点间隔 P95
-  回放约 43 ms、人工滑动约 76 ms）；拖动松手后惯性滚动先顿一下的问题尚未处理。
+  29 fps），瓶颈是渲染；拖动松手后惯性滚动先顿一下的问题尚未处理。
 - `/dev/input0` 默认只报一个点，打开多点后要按 `TSIOC_GETMAXPOINTS` 整样本读；坐标不随旋转；没有中断线，靠轮询（默认
   20 ms）。
 - 单点读法（关多点；或开多点、LVGL 不开手势识别）只看第一个点，多指按住时第一个点可能换成另一根
