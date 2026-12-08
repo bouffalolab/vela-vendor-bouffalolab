@@ -4,7 +4,8 @@
  * GT911 touch controller. The register use is the SDK's
  * bsp/common/touch/gt911_i2c.c (configuration not overwritten, one status
  * read, a point read from the status register, status cleared after each
- * read); only the bus accesses go through NuttX I2C.
+ * read); the bus accesses go through NuttX I2C and the changes are marked
+ * "Vela:".
  *
  * Licensed to the Apache Software Foundation (ASF) under one or more
  * contributor license agreements.  See the NOTICE file distributed with
@@ -35,7 +36,9 @@
 #include <sys/param.h>
 #include <syslog.h>
 
+#include <nuttx/clock.h>
 #include <nuttx/i2c/i2c_master.h>
+#include <nuttx/signal.h>
 
 #include "touch_poll.h"
 
@@ -58,6 +61,7 @@
 #define GT911_X_RESOLUTION         0x8146  /* X/Y coordinate resolution */
 
 #define GT911_PRODUCT_ID           0x00313139 /* "911" */
+#define GT911_PROBE_RETRY_MS       10
 #define GT911_I2C_MAX_POINT        5
 
 /****************************************************************************
@@ -123,10 +127,21 @@ static int gt911_i2c_init(struct i2c_master_s *i2c)
   uint16_t x_max;
   uint16_t y_max;
 
+  /* Vela: the SDK reads the ID once. A controller that a reset of the
+   * chip left out of step with the bus can NACK the first transfer and
+   * answer the next one, so a failed transfer is retried once. A wrong ID
+   * is not retried.
+   */
+
   if (gt911_i2c_read_byte(i2c, GT911_PRODUCT_ID_REG, data_buf, 4))
     {
-      syslog(LOG_ERR, "touch i2c read error\n");
-      return -1;
+      syslog(LOG_WARNING, "Touch Product ID read failed, retrying\n");
+      nxsig_usleep(GT911_PROBE_RETRY_MS * USEC_PER_MSEC);
+      if (gt911_i2c_read_byte(i2c, GT911_PRODUCT_ID_REG, data_buf, 4))
+        {
+          syslog(LOG_ERR, "touch i2c read error\n");
+          return -1;
+        }
     }
 
   product_id = (uint32_t)data_buf[3] << 24 | (uint32_t)data_buf[2] << 16 |

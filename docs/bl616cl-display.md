@@ -196,7 +196,9 @@ LVGL 只经 `/dev/fb0` 写屏。
 （`TSIOC_GETMAXPOINTS` 为 1）；新接触报 `TOUCH_DOWN`，位置变化报 `TOUCH_MOVE`，接触消失报
 `TOUCH_UP`，位置不变不报。坐标是芯片原始坐标，不随屏的旋转变换（与 SDK 相同）。芯片读写照 SDK：GT911 不改写配置，
 读状态寄存器后读点、清状态；FT6x36 读 `TD_STATUS` 和最多两个点。I2C 用 100 kHz（SDK
-为 200 kHz，BL616CL I2C 驱动只支持 100、400 kHz）。
+为 200 kHz，BL616CL I2C 驱动只支持 100、400 kHz）。GT911 探测时读 Product ID 的传输失败会
+等 10 ms 再读一次（SDK 只读一次）：芯片不随 MCU 复位，偶尔第一次传输不应答、下一次正常；
+读到的 ID 不对不重读。开机时 SDA 被拉低的情况由 I2C 驱动先恢复总线（见 `bl616cl-i2c.md`）。
 
 **多点**（板级选项，AVE-V10 为 `BL616CL_AVE_V10_TOUCH_MULTI`，默认关）：仍是 `/dev/input0`，
 改为读芯片报的全部触点（GT911 最多 5 个，FT6x36 最多 2 个），按芯片给的触点 ID（GT911 track

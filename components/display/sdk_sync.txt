@@ -142,6 +142,7 @@ ported   443b3faaa670a490e1db016dd2231153fdb494ea bsp/common/touch/ft6x36_i2c.h 
 ported   d8f6b0f94dc6785de6066fb659fca87db13669f6 bsp/common/touch/gt911_i2c.c components/display/touch/touch_gt911.c
     only a ready frame counts, its low 4 bits are the points, and a failed point read is an error (the SDK takes the whole status byte as the count and ignores the read result)
     each point also gets its track ID, which the SDK does not read
+    a failed Product ID transfer is retried once after 10 ms (the SDK reads it once)
 ported   073ed7d7a3ff8416e097f20113d8d12ce91a1dcb bsp/common/touch/gt911_i2c.h components/display/touch/touch_gt911.c
 ported   f9a838a3d26c33951d93b325dde40cdf7ef09576 bsp/common/touch/touch.c components/display/touch/touch_poll.c
 ported   9cd7f57a10987d36f62faf0666bb12032a112d25 bsp/common/touch/touch.h components/display/touch/touch_poll.h
