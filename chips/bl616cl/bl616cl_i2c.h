@@ -39,9 +39,10 @@
  * Name: bl616cl_i2cbus_initialize
  *
  * Description:
- *   Initialize an I2C port. The first call sets up clocks and the SCL/SDA
- *   pins and starts the controller at 100 kHz. Later calls with the same pins
- *   only take a reference.
+ *   Initialize an I2C port. The first call sets up clocks, frees the bus
+ *   if a target holds SDA low (up to 9 SCL clocks and a STOP), sets up the
+ *   SCL/SDA pins and starts the controller at 100 kHz. Later calls with the
+ *   same pins only take a reference.
  *
  * Input Parameters:
  *   port    - I2C port number (0 or 1)
