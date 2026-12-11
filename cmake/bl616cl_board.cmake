@@ -99,7 +99,7 @@ function(bl616cl_board)
 
   add_custom_command(
     OUTPUT ${postprocess_stamp}
-    COMMAND bash ${postprocess} --raw-image ${raw_image} --image
+    COMMAND bash ${postprocess} --chip bl616cl --raw-image ${raw_image} --image
             ${CMAKE_BINARY_DIR}/nuttx.bin --board-config ${NUTTX_BOARD_ABS_DIR}/config
     COMMAND ${CMAKE_COMMAND} -E touch ${postprocess_stamp}
     DEPENDS ${CMAKE_BINARY_DIR}/nuttx.bin ${raw_image} ${postprocess}

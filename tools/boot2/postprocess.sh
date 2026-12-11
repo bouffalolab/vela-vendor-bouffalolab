@@ -10,7 +10,7 @@ POST_TOOL_DIR="$TOOLS_DIR/bflb_flash_tools/bflb_fw_post_proc"
 FLASH_TOOL_DIR="$TOOLS_DIR/bflb_flash_tools/bouffalo_flash_cube"
 FLASH_CONFIG="$SCRIPT_DIR/flash_factory_cfg.ini"
 FLASH_SIZE=$((0x400000))
-CHIP=bl616cl
+CHIP=
 IMAGE=
 RAW_IMAGE=
 BOARD_CONFIG=
@@ -95,7 +95,9 @@ while [ "$#" -gt 0 ]
 do
   case "$1" in
     --chip)
-      [ "$#" -ge 2 ] || fail "--chip requires a chip name"
+      if [ "$#" -lt 2 ] || [ -z "$2" ] || [[ "$2" == -* ]]; then
+        fail "--chip requires a chip name"
+      fi
       CHIP=$2
       shift 2
       ;;
@@ -120,13 +122,14 @@ do
   esac
 done
 
+[ -n "$CHIP" ] || fail "--chip is required"
 case "$CHIP" in
-  bl616cl | bl618dg)
-    ;;
-  *)
-    fail "unsupported chip: $CHIP"
+  *[!a-zA-Z0-9_-]*)
+    fail "invalid chip name: $CHIP"
     ;;
 esac
+CHIP_DIR="$FLASH_TOOL_DIR/chips/$CHIP"
+[ -d "$CHIP_DIR" ] || fail "missing FlashCube configuration for chip: $CHIP"
 
 [ -n "$IMAGE" ] || fail "--image is required"
 [ -n "$RAW_IMAGE" ] || fail "--raw-image is required"
@@ -165,9 +168,9 @@ for file in \
   "$POST_TOOL" \
   "$FLASH_TOOL" \
   "$FLASH_CONFIG" \
-  "$FLASH_TOOL_DIR/chips/$CHIP/eflash_loader/eflash_loader_cfg.conf" \
-  "$FLASH_TOOL_DIR/chips/$CHIP/efuse_bootheader/efuse_bootheader_cfg.conf" \
-  "$FLASH_TOOL_DIR/chips/$CHIP/efuse_bootheader/flash_para.bin"
+  "$CHIP_DIR/eflash_loader/eflash_loader_cfg.conf" \
+  "$CHIP_DIR/efuse_bootheader/efuse_bootheader_cfg.conf" \
+  "$CHIP_DIR/efuse_bootheader/flash_para.bin"
 do
   require_file "$file"
 done
