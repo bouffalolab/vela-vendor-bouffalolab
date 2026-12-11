@@ -20,7 +20,7 @@ pause/resume，仍走 OpenVela 标准 DMA 接口，供 SPI 大块传输、UART R
 |---|---|---|
 | DMA0 CH0..CH7 | 纳入 | fixed-ident 独占申请、等待、释放和复用；外设通道固定分配，见“通道分配” |
 | mem2mem one-shot | 纳入 | 1/2/4-byte 同宽，step=0 或 width；≤4095 units 单段，更长的拆成 LLI 段（见“链式传输”） |
-| mem2dev、dev2mem one-shot | 纳入 | DRQ 用 LHAL `DMA_REQUEST_*`，只放在外设一侧；外设方向 burst 固定 INCR1，DMA 做流控 |
+| mem2dev、dev2mem one-shot | 纳入 | DRQ 用 LHAL `DMA_REQUEST_*`，只放在外设一侧；外设方向 burst 默认 INCR1，可经 `dma_config_s.option` 选 INCR4/8/16（`BL616CL_DMA_OPTION_BURST_*`，DBI、SPI 显示总线使用），DMA 做流控 |
 | TC IRQ | 纳入 | raw IRQ 31 -> NuttX IRQ 47，共享 snapshot/clear |
 | error IRQ 状态机 | 已实现，硬件触发不到 | error 优先、`-EIO`、residual；地址类总线错误不会返回给 DMA（实测，见“限制”） |
 | stop/residual | 纳入 | byte residual 按硬件位置计算；传输中 stop 后 residual 与目的端实际写入一致（mem2mem 实测） |
@@ -29,7 +29,7 @@ pause/resume，仍走 OpenVela 标准 DMA 接口，供 SPI 大块传输、UART R
 | cyclic | 纳入（需要 LLI 节点） | 每 period 回调一次，`len` 为环内偏移；mem2mem 与外设方向（I2S0 TX/RX）实测 |
 | pause/resume | 只支持 cyclic | 用 H 位；one-shot 返回 `-ENOTSUP`，没有运行中的传输返回 `-EINVAL` |
 | `DMA_LINK`（`start_link`） | 不支持 | 上游没有实现与使用者，语义无从确认；依赖 `!DMA_LINK`，不进入 vtable |
-| 外设 consumer | I2S0 已接入（默认 CH0/CH1，初始化时申请并一直持有；默认用 cyclic 环，可选逐段 one-shot），其它延后 | 必须逐 consumer 冻结 owner、request、pin 和实物信号 |
+| 外设 consumer | I2S0 已接入（默认 CH0/CH1，初始化时申请并一直持有；默认用 cyclic 环，可选逐段 one-shot）；DBI 显示总线已接入（默认 CH2，长 one-shot + INCR8）；SPI 显示总线只构建（默认 CH3）；其它延后 | 必须逐 consumer 冻结 owner、request、pin 和实物信号 |
 
 ## 架构与调用链
 
@@ -60,7 +60,7 @@ LLI 节点也由 adapter 自己填写：LHAL 的 `bflb_dma_channel_lli_reload()`
 |---|---:|---|
 | `CONFIG_DMA` | n | 打开 OpenVela generic DMA ABI，并选择 `ARCH_DMA` |
 | `CONFIG_BL616CL_DMA0` | n | 编译 DMA0 adapter、LHAL DMA 和 clock 依赖 |
-| `CONFIG_BL616CL_DMA0_LLI_NODES` | 16 | DMA0 各通道共用的 LLI 节点数，每个 16 字节；0 时单次传输限 4095 units，cyclic 返回 `-ENOTSUP` |
+| `CONFIG_BL616CL_DMA0_LLI_NODES` | 16；打开 DBI 或 SPI 显示 DMA 时 56，两路都开时 96 | DMA0 各通道共用的 LLI 节点数，每个 16 字节；0 时单次传输限 4095 units，cyclic 返回 `-ENOTSUP`。显示总线一次刷新默认最多 40 个节点，见 [bl616cl-display.md](bl616cl-display.md) |
 | `CONFIG_BL_MCU_PERIPHERAL_TESTS_DMA` | n | 编译单一测试命令 `mcu_dma_test` |
 
 `BL616CL_DMA0` 依赖 `DMA && !DMA_LINK`。关闭时 adapter、`bflb_dma.c.o` 和测试 app
@@ -71,12 +71,19 @@ LLI 节点也由 adapter 自己填写：LHAL 的 `bflb_dma_channel_lli_reload()`
 DMA0 的 8 个通道按外设固定分配：一个通道只给一个外设，外设在初始化时申请并一直
 持有，不在外设之间轮流借用。
 
-| 通道 | 默认分配 | 配置项 |
-|---|---|---|
-| CH0 | I2S0 TX（打开 `BL616CL_I2S` 时） | `CONFIG_BL616CL_I2S_TX_DMA_CHANNEL` |
-| CH1 | I2S0 RX（同上） | `CONFIG_BL616CL_I2S_RX_DMA_CHANNEL` |
-| CH2–CH7 | 未分配 | — |
-| 任意 | 应用代码（默认不用） | `CONFIG_BL616CL_DMA0_APP_CHANNELS` |
+| 通道 | 通道 FIFO | 默认分配 | 配置项 |
+|---|---|---|---|
+| CH0 | 64 字节 | I2S0 TX（打开 `BL616CL_I2S` 时） | `CONFIG_BL616CL_I2S_TX_DMA_CHANNEL` |
+| CH1 | 64 字节 | I2S0 RX（同上） | `CONFIG_BL616CL_I2S_RX_DMA_CHANNEL` |
+| CH2 | 32 字节 | DBI TX（打开 `BL616CL_DBI_DMA` 时） | `CONFIG_BL616CL_DBI_TX_DMA_CHANNEL` |
+| CH3 | 32 字节 | Display SPI TX（打开 `BL616CL_DISPLAY_SPI_DMA` 时） | `CONFIG_BL616CL_DISPLAY_SPI_TX_DMA_CHANNEL` |
+| CH4–CH7 | 16 字节 | 未分配 | — |
+| 任意 | — | 应用代码（默认不用） | `CONFIG_BL616CL_DMA0_APP_CHANNELS` |
+
+通道 FIFO 大小已与芯片设计确认。外设方向一次 burst 的字节数（宽度 × 拍数）不能超过
+所在通道的 FIFO：32 位宽 INCR8 是 32 字节，只能用在 CH0–CH3；INCR16 是 64 字节，只能用在
+CH0、CH1。DMA 适配层不检查这一点，由选 burst 的驱动保证（DBI 按通道号在 INCR8 和 INCR4
+之间选，见 [bl616cl-display.md](bl616cl-display.md)）。
 
 - 查看和修改：全部分配集中在 menuconfig 的 `BL616CL Peripheral Support` →
   `DMA0 channel assignment` 菜单里，一处能看到。SDK 驱动的通道各有一个选项；应用代码
@@ -133,7 +140,9 @@ DMA0 的 8 个通道按外设固定分配：一个通道只给一个外设，外
    1/2/4 byte，step=0 或 width。mem2mem 两侧 DRQ 都为 0；外设方向只在外设一侧填
    LHAL 请求号（0..63，0 是 UART0 RX），内存一侧为 0。`DMA_DEV_TO_DEV` 返回
    `-EINVAL`。
-4. 非零 priority/timeout/option 返回 NuttX ABI 的 `-ENOTSUP`；地址、长度、对齐和
+4. 非零 priority/timeout 返回 NuttX ABI 的 `-ENOTSUP`；option 只接受
+   `BL616CL_DMA_OPTION_BURST_*`（外设方向两侧的 burst），mem2mem 的非零 option 或
+   其它位返回 `-ENOTSUP`；地址、长度、对齐和
    step 错误返回 `-EINVAL`。超过 4095 units 的传输需要的 LLI 节点超过
    `CONFIG_BL616CL_DMA0_LLI_NODES` 时返回 `-E2BIG`，池里暂时不够时返回 `-ENOMEM`，
    通道状态不变。
@@ -199,8 +208,12 @@ cyclic 传输用链表节点（LLI，每个 16 字节：源、目的、下一节
   清 H 后从原位继续。CxCONFIG bit21 LLI_MUTEX 的作用是让硬件停在下一个节点边界，
   adapter 不用它。
 - 中断频率：cyclic 每个 period 一次中断。mem2mem 全速运行时 period 太小会让中断占满
-  CPU，实测 64 字节 period 的环让看门狗复位，8 KB period 的 4 字节宽环也会让任务
-  长时间抢不到 CPU；外设方向由外设节拍限速，period 按允许的中断频率选。
+  CPU，外设方向由外设节拍限速，period 按允许的中断频率选。所有 CLIC 中断用同一默认
+  优先级，同级时编号大的先响应，DMA0 排在 MTIMER 前面：处理一次 DMA 中断的时间超过
+  一个 period 时，中断一个接一个连续进入，tick 停止，看门狗复位。`nsh-peripherals`
+  （KASAN、stack canary、代码在 flash）里一次 DMA 中断约 14,000–16,000 cycle
+  （45–50 µs），会随代码布局变化；4 字节宽、8 KB period 的 mem2mem 环每 12,250 cycle
+  一次中断，比处理一次中断的时间还短。实测 64 字节 period 的环同样让看门狗复位。
 - 外设对应：I2C、UART TX、短 SPI 用 ≤4095 units 的 `DMA_START`；SPI 大块传输用长
   `DMA_START`；UART RX、ADC、I2S 用 `DMA_START_CYCLIC` 加 `DMA_RESIDUAL`。DMA 不支持
   `config.timeout`，UART RX 的空闲检测要用 UART 自己的接收超时中断。
@@ -311,6 +324,15 @@ ES8388 的完成回调里等了约 20 ms。中断里每 64 次回调忙等 20 ms
 LLI 节点（节点池小于两倍 period 数时编译失败），0 节点的临时配置要同时关掉
 `BL616CL_I2S_DMA_RING`。
 
+2026-11-23：`nsh-peripherals` 打开 syslog 时间戳后，AVE-V10 上 DMA-011 的 4 字节宽环
+（2 个 8 KB period）每次都让看门狗复位，去掉时间戳又能通过。DMA-011 运行时没有
+syslog 输出，时间戳的作用只是让 `nx_vsyslog` 变大、后面的代码整体后移，KASAN 检查
+函数和 `irq_dispatch` 的位置跟着变。用 perfmon 临时插桩测量：一次 DMA 中断从
+14,000–15,100 cycle 变成 16,000 cycle，而这个环每 12,250 cycle 一次中断，原来中断就占了
+87–88%。这个环改为 2 个 16 KB period（每个 period 两段），测试缓冲随之加大到
+32 KB；中断间隔与另外三个环相同，约 24,600 cycle，中断约占 64%。两板各连跑五次
+`passed=13 failed=0 skipped=0`，没有复位。
+
 ## 限制与后续入口
 
 - USB2 是命令和日志通道，不是 DMA 数据通道；数据、IRQ 和状态由本地断言确认。
@@ -321,8 +343,9 @@ LLI 节点（节点池小于两倍 period 数时编译失败），0 节点的临
   剩下的途径是用 TZC 把一块区域设成 DMA 不可访问，涉及系统安全配置，未做。
 - put 等待 in-flight callback 的路径在单核、不嵌套中断的 BL616CL 上走不到，没有测试；
   callback 里 put 由 `DEBUGASSERT` 拦截，也不做测试。
-- cyclic 与运行中 residual 已在 mem2mem 和 I2S0 外设方向实测；长 one-shot、
-  pause/resume 只在 mem2mem 上实测（I2S 不用），外设方向由以后的 consumer 实测。
+- cyclic 与运行中 residual 已在 mem2mem 和 I2S0 外设方向实测；长 one-shot 在
+  mem2mem 和 DBI 外设方向实测（整屏 307200 字节、18 个 LLI 节点，见
+  [bl616cl-display.md](bl616cl-display.md)）；pause/resume 只在 mem2mem 上实测。
 - cyclic 运行中出现 error 的同时 pause/resume，读改写 CxCONFIG 可能把硬件刚关掉的
   通道短暂打开，随后 error 中断把它停掉；error 无法触发，未覆盖。
 - 节点池放在普通 RAM，未验证放 PSRAM 的情形。

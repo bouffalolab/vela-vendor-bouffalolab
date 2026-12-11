@@ -30,6 +30,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 #include <sys/param.h>
+#include <syslog.h>
 
 #include <nuttx/arch.h>
 #include <nuttx/clock.h>
@@ -77,6 +78,18 @@
 #define BL616CL_I2C_GPIO_CFG(function) \
   ((function) | GPIO_ALTERNATE | GPIO_PULLUP | GPIO_SMT_EN | GPIO_DRV_1)
 
+/* Bus recovery drives SCL/SDA as GPIOs with emulated open drain: low is an
+ * enabled output with the latch at 0, released is an input with pull-up.
+ * A target stuck in a byte releases SDA within 9 clocks (UM10204 3.1.16).
+ */
+
+#define BL616CL_I2C_GPIO_RELEASED     (GPIO_INPUT | GPIO_PULLUP | GPIO_SMT_EN)
+#define BL616CL_I2C_GPIO_LOW \
+  (GPIO_INPUT | GPIO_OUTPUT | GPIO_PULLUP | GPIO_SMT_EN)
+#define BL616CL_I2C_RECOVER_CLOCKS    9
+#define BL616CL_I2C_RECOVER_HALF_US   5     /* Half SCL period, ~100 kHz */
+#define BL616CL_I2C_RECOVER_WAIT_US   1000  /* Limit for a line held low */
+
 /****************************************************************************
  * Private Types
  ****************************************************************************/
@@ -114,26 +127,7 @@ static int bl616cl_i2c_transfer(struct i2c_master_s *dev,
                                 struct i2c_msg_s *msgs, int count);
 
 #ifdef CONFIG_I2C_RESET
-/****************************************************************************
- * Name: bl616cl_i2c_reset
- *
- * Description:
- *   Implement the I2C reset callback (i2c_ops_s reset). Bus reset is not
- *   supported by this driver.
- *
- * Input Parameters:
- *   dev - Device structure as returned by bl616cl_i2cbus_initialize()
- *
- * Returned Value:
- *   -EOPNOTSUPP always.
- *
- ****************************************************************************/
-
-static int bl616cl_i2c_reset(struct i2c_master_s *dev)
-{
-  (void)dev;
-  return -EOPNOTSUPP;
-}
+static int bl616cl_i2c_reset(struct i2c_master_s *dev);
 #endif
 
 /****************************************************************************
@@ -211,6 +205,146 @@ static struct bl616cl_i2c_priv_s *bl616cl_i2c_priv(int port)
       default:
         return NULL;
     }
+}
+
+/****************************************************************************
+ * Name: bl616cl_i2c_wait_high
+ *
+ * Description:
+ *   Wait until a released bus line reads high, for at most
+ *   BL616CL_I2C_RECOVER_WAIT_US.
+ *
+ * Input Parameters:
+ *   gpio - GPIO device
+ *   pin  - GPIO number of the line
+ *
+ * Returned Value:
+ *   true if the line is high; false if it stayed low.
+ *
+ ****************************************************************************/
+
+static bool bl616cl_i2c_wait_high(struct bflb_device_s *gpio, uint8_t pin)
+{
+  int us;
+
+  for (us = 0; us < BL616CL_I2C_RECOVER_WAIT_US; us++)
+    {
+      if (bflb_gpio_read(gpio, pin))
+        {
+          return true;
+        }
+
+      up_udelay(1);
+    }
+
+  return bflb_gpio_read(gpio, pin);
+}
+
+/****************************************************************************
+ * Name: bl616cl_i2c_recover
+ *
+ * Description:
+ *   Free a bus that a target holds. A reset of the chip in the middle of a
+ *   transfer leaves a target that is not reset with it (e.g. a touch
+ *   controller on its own supply) driving SDA low until it gets the rest of
+ *   its clocks; the controller then loses arbitration on every start and
+ *   never clocks the bus itself. With both lines high nothing is done.
+ *   Otherwise SCL is clocked until SDA is released, at most
+ *   BL616CL_I2C_RECOVER_CLOCKS times, and a STOP returns the targets to
+ *   idle. The pins are left as GPIOs; the caller hands them back to the
+ *   controller.
+ *
+ * Input Parameters:
+ *   gpio    - GPIO device
+ *   port    - I2C port number, for the log
+ *   scl_pin - SCL GPIO number
+ *   sda_pin - SDA GPIO number
+ *
+ * Returned Value:
+ *   Zero (OK) if the bus is free; -EBUSY if SCL stays low, SDA is still
+ *   low after the clocks, or a line stays low in the STOP.
+ *
+ ****************************************************************************/
+
+static int bl616cl_i2c_recover(struct bflb_device_s *gpio, int port,
+                               uint8_t scl_pin, uint8_t sda_pin)
+{
+  int clocks = 0;
+  bool sda;
+  bool scl;
+
+  /* Clear the output latches once the pins are GPIOs in set/clear mode.
+   * The latch stays 0 across bflb_gpio_init(), so enabling the output
+   * later drives low without a high glitch.
+   */
+
+  bflb_gpio_init(gpio, scl_pin, BL616CL_I2C_GPIO_RELEASED);
+  bflb_gpio_init(gpio, sda_pin, BL616CL_I2C_GPIO_RELEASED);
+  bflb_gpio_reset(gpio, scl_pin);
+  bflb_gpio_reset(gpio, sda_pin);
+  up_udelay(BL616CL_I2C_RECOVER_HALF_US);
+
+  if (!bl616cl_i2c_wait_high(gpio, scl_pin))
+    {
+      syslog(LOG_WARNING, "I2C%d: SCL held low, bus not recovered\n",
+             port);
+      return -EBUSY;
+    }
+
+  sda = bflb_gpio_read(gpio, sda_pin);
+  if (sda)
+    {
+      return OK;
+    }
+
+  while (!sda && clocks < BL616CL_I2C_RECOVER_CLOCKS)
+    {
+      bflb_gpio_init(gpio, scl_pin, BL616CL_I2C_GPIO_LOW);
+      up_udelay(BL616CL_I2C_RECOVER_HALF_US);
+      bflb_gpio_init(gpio, scl_pin, BL616CL_I2C_GPIO_RELEASED);
+      if (!bl616cl_i2c_wait_high(gpio, scl_pin))
+        {
+          syslog(LOG_WARNING, "I2C%d: SCL held low after %d clocks\n",
+                 port, clocks);
+          return -EBUSY;
+        }
+
+      up_udelay(BL616CL_I2C_RECOVER_HALF_US);
+      sda = bflb_gpio_read(gpio, sda_pin);
+      clocks++;
+    }
+
+  if (!sda)
+    {
+      syslog(LOG_WARNING, "I2C%d: SDA held low after %d clocks\n",
+             port, clocks);
+      return -EBUSY;
+    }
+
+  /* STOP: SDA rises while SCL is high. Both pins end up released; if a
+   * line is still low the STOP did not happen.
+   */
+
+  bflb_gpio_init(gpio, scl_pin, BL616CL_I2C_GPIO_LOW);
+  up_udelay(BL616CL_I2C_RECOVER_HALF_US);
+  bflb_gpio_init(gpio, sda_pin, BL616CL_I2C_GPIO_LOW);
+  up_udelay(BL616CL_I2C_RECOVER_HALF_US);
+  bflb_gpio_init(gpio, scl_pin, BL616CL_I2C_GPIO_RELEASED);
+  scl = bl616cl_i2c_wait_high(gpio, scl_pin);
+  up_udelay(BL616CL_I2C_RECOVER_HALF_US);
+  bflb_gpio_init(gpio, sda_pin, BL616CL_I2C_GPIO_RELEASED);
+  if (!scl || !bl616cl_i2c_wait_high(gpio, sda_pin))
+    {
+      syslog(LOG_WARNING, "I2C%d: %s held low in the STOP after %d clocks\n",
+             port, scl ? "SDA" : "SCL", clocks);
+      return -EBUSY;
+    }
+
+  up_udelay(BL616CL_I2C_RECOVER_HALF_US);
+
+  syslog(LOG_WARNING, "I2C%d: SDA was held low, released after %d clocks\n",
+         port, clocks);
+  return OK;
 }
 
 /****************************************************************************
@@ -851,6 +985,58 @@ out:
   return ret;
 }
 
+#ifdef CONFIG_I2C_RESET
+/****************************************************************************
+ * Name: bl616cl_i2c_reset
+ *
+ * Description:
+ *   Implement the I2C reset callback (i2c_ops_s reset): stop the
+ *   controller, free the bus with bl616cl_i2c_recover(), give the pins back
+ *   to the controller and start it again at 100 kHz. Runs under the port
+ *   lock, so no transfer is in progress. The driver never calls it on an
+ *   error by itself.
+ *
+ * Input Parameters:
+ *   dev - Device structure as returned by bl616cl_i2cbus_initialize()
+ *
+ * Returned Value:
+ *   Zero (OK) on success; a negated errno value on failure: -ENODEV if the
+ *   port is not initialized, -EBUSY if the bus could not be freed (the
+ *   controller is restarted anyway), or the error from taking the lock.
+ *
+ ****************************************************************************/
+
+static int bl616cl_i2c_reset(struct i2c_master_s *dev)
+{
+  struct bl616cl_i2c_priv_s *priv = (struct bl616cl_i2c_priv_s *)dev;
+  struct bflb_device_s *gpio;
+  uint32_t function;
+  int ret;
+
+  ret = nxmutex_lock(&priv->lock);
+  if (ret < 0)
+    {
+      return ret;
+    }
+
+  gpio = bflb_device_get_by_name(BFLB_NAME_GPIO);
+  if (priv->refs == 0 || gpio == NULL)
+    {
+      nxmutex_unlock(&priv->lock);
+      return -ENODEV;
+    }
+
+  function = priv->port == 0 ? GPIO_FUNC_I2C0 : GPIO_FUNC_I2C1;
+  bflb_i2c_deinit(priv->dev);
+  ret = bl616cl_i2c_recover(gpio, priv->port, priv->scl_pin, priv->sda_pin);
+  bflb_gpio_init(gpio, priv->scl_pin, BL616CL_I2C_GPIO_CFG(function));
+  bflb_gpio_init(gpio, priv->sda_pin, BL616CL_I2C_GPIO_CFG(function));
+  bflb_i2c_init(priv->dev, BL616CL_I2C_DEFAULT_FREQUENCY);
+  nxmutex_unlock(&priv->lock);
+  return ret;
+}
+#endif
+
 /****************************************************************************
  * Public Functions
  ****************************************************************************/
@@ -859,7 +1045,8 @@ out:
  * Name: bl616cl_i2cbus_initialize
  *
  * Description:
- *   Initialize an I2C port. The first call sets up clocks and the SCL/SDA
+ *   Initialize an I2C port. The first call sets up clocks, frees the bus
+ *   if a target holds it (bl616cl_i2c_recover()), sets up the SCL/SDA
  *   pins, starts the controller at 100 kHz and, in interrupt mode, attaches
  *   its interrupt. Later calls with the same pins only take a reference.
  *
@@ -926,6 +1113,7 @@ struct i2c_master_s *bl616cl_i2cbus_initialize(int port, uint8_t scl_pin,
   bflb_peripheral_clock_control(peripheral, true);
   pm_disable_gpio_keep(scl_pin);
   pm_disable_gpio_keep(sda_pin);
+  bl616cl_i2c_recover(gpio, port, scl_pin, sda_pin);
   bflb_gpio_init(gpio, scl_pin, BL616CL_I2C_GPIO_CFG(function));
   bflb_gpio_init(gpio, sda_pin, BL616CL_I2C_GPIO_CFG(function));
   bflb_i2c_init(priv->dev, BL616CL_I2C_DEFAULT_FREQUENCY);

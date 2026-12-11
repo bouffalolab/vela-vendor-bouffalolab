@@ -39,7 +39,9 @@ CMake + Ninja（本仓不提供 `Make.defs`/`Makefile`）。
 
 目标写到 `configs/<name>` 一层；`vendor/bouffalolab/boards/` 前缀可省略，无歧义时
 chip 和 `configs/` 层也可省略（`bl616cl/ai-m64p-32s-kit/configs/nsh` 与
-`ai-m64p-32s-kit/nsh` 等价；`nsh`、`nsh-peripherals` 两板都有，要带板名）。默认并行度为逻辑核数的一半，可用 `-j N` 覆盖。
+`ai-m64p-32s-kit/nsh` 等价；`nsh`、`nsh-peripherals` 两板都有，要带板名）。客户仓库里的板
+（`vendor/<customer>/boards/`）同样会被列出，接入方法见
+[客户板级仓库接入](docs/bl616cl-customer-board.md)。默认并行度为逻辑核数的一半，可用 `-j N` 覆盖。
 
 Ai-M64P-32S-Kit 的配置：
 
@@ -61,7 +63,7 @@ BL616CL-AVE-V10（音视频评估板）有 `nsh` 和 `nsh-peripherals`，引脚�
 - `nuttx.whole.bin`：4 MiB whole image（boot2、双 partition、app），可从 flash
   `0x0` 写入，MFG 等数据分区保持擦除态；
 - `partition.bin`：分区表；
-- `flash_prog_cfg.ini`：按分区烧录的 FlashCube 配置。
+- `flash_prog_cfg.ini`：按分区烧录的 FlashCube 配置，引用同目录的 boot2、`partition.bin`、`nuttx.bin`（相对路径，产物目录可以整体拷走）。
 
 烧录只调用 FlashCube，不编译：
 
@@ -103,7 +105,7 @@ bl618dgdk 使用 Nuclei AP、40 MHz 晶振和 448 KiB AP OCRAM。构建与烧录
 | `drivers/` | Bouffalo SDK `drivers/` 的只读镜像（lhal、soc、rfparam、预编译 phyrf），独立仓 | `cmake/bl616cl_lhal.cmake`、`bl616cl_std.cmake` 显式选择源码 |
 | `components/` | 中间件，当前为 `wireless/`（`wifi`、`ble`、`rfparam`） | 自动发现 |
 | `apps/` | 测试与示例 app：`mcu_peripheral_tests`、`os_feature_tests`、`perf_tools`、`wireless_tests` | 自动发现 |
-| `cmake/` | 构建辅助（驱动 wrapper、组件 helper、Wi-Fi 源码/预编译选择） | 顶层 `CMakeLists.txt` include |
+| `cmake/` | 构建辅助（驱动 wrapper、组件 helper、板级构建 helper、Wi-Fi 源码/预编译选择） | 顶层 `CMakeLists.txt` include |
 | `docs/` | BL616CL 功能文档 | — |
 | `tools/` | 宿主侧工具（后处理 wrapper、性能工具），不编入固件；固件后处理和 FlashCube 在 `tools/bflb_flash_tools`，是 Bouffalo SDK `tools/bflb_tools/` 的只读镜像，独立仓 | 无 `CMakeLists.txt` |
 
@@ -137,9 +139,9 @@ bl618dgdk 使用 Nuclei AP、40 MHz 晶振和 448 KiB AP OCRAM。构建与烧录
 ## 现状
 
 已在 Ai-M64P-32S-Kit 实板验证：启动与 boot2 镜像、UART、GPIO、Timer/oneshot、WDT、
-RTC、TRNG、DMA0、cache、Wi-Fi STA、BLE，以及 coredump、KASAN、UBSAN、stack canary、
+RTC、TRNG、DMA0、cache、ADC（免接线用例已验证、精度待测）、Wi-Fi STA、BLE，以及 coredump、KASAN、UBSAN、stack canary、
 Note RAM trace、perfmon 等调试能力。I2C、SPI、PWM 已通过软件验证，实物验证待补；
-PSRAM 第二 heap、PM/低功耗、SPI flash MTD、ADC、加解密引擎尚未适配。
+PSRAM 第二 heap、PM/低功耗、SPI flash MTD、加解密引擎尚未适配。
 
 完整列表见 [BL616CL OpenVela 能力矩阵](docs/bl616cl-openvela-capability-matrix.md)，
 全部文档见 [`docs/README.md`](docs/README.md)。

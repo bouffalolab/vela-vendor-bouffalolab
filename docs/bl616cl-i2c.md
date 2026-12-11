@@ -13,8 +13,8 @@ BL616CL LHAL 提供 I2C0/I2C1 两个控制器的同步 polling master 和中断�
 `I2C_M_INT` 时只配置并启动，按第一条消息的方向打开 FIFO 中断，数据和子地址由调用者在
 中断里用 `bflb_i2c_fifo_write/read` 搬运），
 但 OpenVela 适配层此前没有 chip lower-half、board pin owner 或 `/dev/i2cN` 节点。LHAL
-位于 CI 同步的 `vendor/bouffalolab/drivers/`，本适配只通过父仓 CMake wrapper 条件编入
-`bflb_i2c.c`，不修改同步驱动仓。中断方式需要 drivers 2.3.38 及以后（LHAL 从这一版起带
+位于 CI 同步的 `vendor/bouffalolab/drivers/`，父仓 CMake wrapper 全量编入 LHAL（含
+`bflb_i2c.c`，I2C 关闭时不被链接），不修改同步驱动仓。中断方式需要 drivers 2.3.38 及以后（LHAL 从这一版起带
 BL616CL 的 I2C 中断模式），轮询方式不需要。
 
 OpenVela `I2C_TRANSFER()` 接受消息数组并要求整组传输原子。公共 `NOSTOP`、
@@ -37,7 +37,8 @@ OpenVela `I2C_TRANSFER()` 接受消息数组并要求整组传输原子。公共
 | 10-bit address | 后续项 | 寄存器有字段，当前没有真实 10-bit target 验证 |
 | 三段以上 restart | 后续项 | LHAL 私有 restart 与公共 ABI 不同，尚未逐段证明线序 |
 | `NOSTART` continuation | 写续写纳入 | 1..16 字节写 + 带 `NOSTART` 的写，翻译成 LHAL 子地址 + 写；读续读和三段以上的链返回 `-EOPNOTSUPP` |
-| trace、bus reset | 后续项 | 缺 trace 和 GPIO recovery 验证闭环 |
+| 开机总线恢复、`I2C_RESET` | 纳入 | 首次初始化时 SDA 被拉低则最多发 9 个 SCL 再补 STOP；`I2C_RESET` 回调复用同一流程（需 `CONFIG_I2C_RESET`）；传输出错后驱动不自动恢复，见“总线恢复” |
+| trace | 后续项 | 缺 trace 验证闭环 |
 | DMA | 后续项 | 计划作为第三种传输方式；LHAL DMA 路径只配置并启动，channel、完成等待和 cache 合同未做 |
 | slave、1 MHz、3.4 MHz | 排除 | LHAL 无 slave API，频率文档上限为 400 kHz |
 | zero-length probe | 排除 | LHAL packet length 会发生 `length - 1` 下溢 |
@@ -76,7 +77,7 @@ I2CIOC_TRANSFER
 - `boards/bl616cl/bl616cl-ave-v10/src/bl616cl_ave_v10_i2c.c`：AVE-V10 的 I2C0 节点注册。
   ES8388 驱动（`bl616cl_ave_v10_audio.c`）再调用一次 `bl616cl_i2cbus_initialize(0, ...)`，
   拿到同一个实例，实例按引用计数共享，两边的传输由同一把实例 mutex 串行；
-- `cmake/bl616cl_lhal.cmake`：仅在实例开启时编入同步仓的 `bflb_i2c.c`；
+- `cmake/bl616cl_lhal.cmake`：全量编入同步仓 LHAL，`bflb_i2c.c` 不随实例开关变化；
 - `apps/mcu_peripheral_tests/i2c/`：独立 `libapps_mcu_i2c_test.a` 和一个测试 main；
 - `drivers/`：保持未修改。
 
@@ -138,6 +139,49 @@ chip/arch 与 app 使用的 `ENOTSUP` 数值不同，本实现跨 archive 合同
 一致的 `EOPNOTSUPP=95`。地址或数据 NACK、仲裁丢失、FIFO 错误、控制器超时和等待超时
 都返回 NuttX `-ETIMEDOUT`（110），两种方式相同，不细分 errno；结束或失败时采样 raw
 status，`CONFIG_DEBUG_I2C_ERROR` 打开时随错误日志输出。无 target 预期 `-ETIMEDOUT`。
+
+## 总线恢复
+
+target 不随 MCU 复位（常供电、没有接复位脚）时，MCU 热复位如果正好打断一次读，target
+会停在输出 0 的数据位上，把 SDA 拉低。下次开机控制器发 START 时检测到仲裁丢失（raw status
+`0x13`：END、TXF、ARB），不再出时钟，重试解不开，这个状态还会跨 MCU 复位保留。AVE-V10
+上的 GT911 触摸就是这样的 target，表现为开机偶尔读不到 Product ID。
+
+`bl616cl_i2cbus_initialize()` 首次引用实例、把引脚切到 I2C 功能之前，先检查总线：
+
+1. 两脚设为 GPIO 输入上拉（释放态），输出锁存清 0。两线都高时直接返回，正常开机只多
+   两次读电平。
+2. SCL 为低：最多等 1 ms，仍低就记一条 `WARNING` 日志并放弃。
+3. SDA 为低：按开漏方式发时钟（驱低 = 打开输出、锁存为 0；释放 = 输入上拉），低、高
+   各约 5 µs（约 100 kHz）。每次释放 SCL 后等它真正变高（target 拉住 SCL 时最多等 1 ms），
+   再采 SDA，SDA 变高即停，最多 9 个时钟。然后补一个 STOP（SCL 低时把 SDA 驱低，释放
+   SCL，再释放 SDA），并记一条日志写明用了几个时钟。
+4. 9 个时钟后 SDA 仍低，或 STOP 时某根线没有回到高电平（各最多等 1 ms，此时 STOP 并没有
+   发出去）：两脚都释放，记日志并放弃。
+
+放弃时初始化照常继续，引脚照常切回 I2C，该总线上的传输会失败，其它外设不受影响。之后
+board 或驱动再调用 `bl616cl_i2cbus_initialize()` 只增加引用，不再检查总线。
+
+打开 `CONFIG_I2C_RESET` 时，`I2C_RESET()`、`I2CIOC_RESET` 和 NSH 的 `i2c reset` 走同一流程：
+持实例 mutex，停控制器，恢复总线，把引脚切回 I2C 并重新初始化控制器（之后每次传输仍按
+消息里的频率配置）。驱动在传输出错时不自己调用它：`-ETIMEDOUT` 同时代表 NACK、仲裁丢失
+和超时，只凭返回值判断不了总线是否卡住。
+
+AVE-V10 实测（I2C0 上的 GT911，热复位后看第一次读 Product ID）：
+
+- 修复前把读点周期改为 1 ms 以提高命中率，180 次复位首读失败 11 次；开机时 SDA 为低的
+  7 次全部失败。
+- 修复后同样方法复位两轮共 640 次（一半在 LVGL 运行中复位），触摸每次都识别到。总线
+  恢复 31 次，用了 1–9 个时钟，恢复后首读都成功。另有 3 次两线都高、首读不应答，GT911
+  探测重读后成功。
+- 把 SDA 读数强制为 0：9 个时钟后放弃并记日志，其它外设照常初始化。放弃时不补 STOP，
+  线上 SDA 实际为高时 GT911 随后第一次传输不应答、下一次正常（GT911 探测会重读一次）。
+  把 SCL 读数强制为 0：约 1 ms 后放弃。
+- 先让时钟正常解开，再在 STOP 时把 SCL 或 SDA 读数强制为 0：记 `held low in the STOP`
+  日志并返回失败，`i2c reset` 报失败；之后引脚交回 I2C，ES8388 照常可读。
+- 打开 `CONFIG_I2C_RESET`，`i2c reset -b 0` 前后以及无应答错误之后，ES8388 在 100/400 kHz
+  的 `hw probe`、`hw combined`、`hw concurrent` 都 PASS。这项测试时总线没有卡住，只证明
+  reset 之后控制器能继续使用。
 
 ## 传输方式
 
@@ -285,6 +329,8 @@ dual       3bb8c27210cebf56e02ab1053e45b01d42e0b19f6b00efbf35f452069b72b7bb
 
 no-instance 的 `libarch.a` 无 `bl616cl_i2c.c.o`，`libboard.a` 无
 `ai_m64p_kit_i2c.c.o`，`libbl_lhal.a` 无 `bflb_i2c.c.o`，测试 archive 不存在。
+此后 LHAL 改为全量编译，`libbl_lhal.a` 始终含 `bflb_i2c.c.o`，没有引用时不进镜像；
+表中 LHAL 一列只反映当时的构建方式。
 三个实例配置的 map 均把对象归入上述四个独立 archive；单实例 `nm` 只出现自身
 实例私有符号。
 
@@ -455,8 +501,8 @@ I2C1-only 临时配置没有该节点，因此该 case 不计为通过。RTC 本
 - 中断方式下实测过的是 1–1024 字节读（ES8388 只能核对字节数和首字节）、2 字节以内的写
   和地址/数据 NACK。超过 16 字节的写（中断服务续填 TX FIFO）、仲裁丢失和控制器超时没有
   实物验证：ES8388 只收 1 个数据字节，长写和读数据内容需要 EEPROM；后两者需要能制造总线
-  冲突或拉住 SCL 的接线。两种方式出错中止后都不做总线恢复（不补 STOP、不发 9 个 SCL），
-  `I2C_RESET` 仍不支持。
+  冲突或拉住 SCL 的接线。两种方式出错中止后驱动不自动恢复总线；需要时由上层调
+  `I2C_RESET`（`CONFIG_I2C_RESET`），见“总线恢复”。
 - 串口 PASS 只证明协议调用成功，不证明实际 SCL 频率、ACK/NACK、repeated-start
   波形、电气质量或 EEPROM 数据保持。
 - 完成 I2C 验收仍需补齐 I2C1 实物总线、oneshot/RTC 回归；若要验收双实例，还需

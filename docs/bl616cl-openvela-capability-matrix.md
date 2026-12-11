@@ -33,7 +33,7 @@ Kconfig 控制，关闭时不进入目标 archive 或运行路径。
 | 时钟 | 1 kHz OS tick；MTimer alarm lower-half；通用 `up_perf_*` 纳秒接口 | `bl616cl_timerisr.c`；`nuttx/drivers/timers/arch_alarm.c` |
 | 内存 | 内部 SRAM 单 heap、默认 allocator、procfs meminfo | `bl616cl_allocateheap.c`；`nuttx/mm/` |
 | 启动 | chip early init（含 XIP flash 80 MHz 采样校准）、board late init、ROMFS/NSH | `chips/bl616cl/bl616cl_start.c`、`bl616cl_flash.c`；`boards/bl616cl/common/` |
-| 外设 | UART0/UART1、GPIO、timer0/TIMER1、oneshot、watchdog、TRNG、RTC、DMA0、I2S0（AVE-V10 ES8388）；I2C/SPI/PWM 软件路径按实物边界声明 | `chips/bl616cl/`；`boards/bl616cl/`；`cmake/bl616cl_lhal.cmake` |
+| 外设 | UART0/UART1、GPIO、timer0/TIMER1、oneshot、watchdog、TRNG、RTC、DMA0、I2S0（AVE-V10 ES8388）、GPADC（轮询/中断连续扫描）；I2C/SPI/PWM 软件路径按实物边界声明 | `chips/bl616cl/`；`boards/bl616cl/`；`cmake/bl616cl_lhal.cmake` |
 | 诊断 | assertions、stack/backtrace、CPU/IRQ/critical monitor、MM record、stack canary、coredump、Note RAM trace、generic KASAN、UBSAN runtime | `configs/nsh/defconfig`；`vendor/bouffalolab/docs/` |
 | Wi-Fi | STA `wlan0`（open、WPA2-PSK、WPA3-SAE）；SoftAP `wlan1`（open、WPA2-PSK，1–4 个客户端，AP 内部转发，与 STA 同信道并存） | [bl616cl-wifi-sta-porting-solution.md](bl616cl-wifi-sta-porting-solution.md)；[bl616cl-wifi-softap-solution.md](bl616cl-wifi-softap-solution.md) |
 
@@ -556,17 +556,17 @@ Note RAM 不得与 `SCHED_INSTRUMENTATION_CSECTION` 或 spinlock hook 同时启�
 | P04 | I2C0/I2C1 master | 正向单字节读写与 `NOSTART` 续写已验证（AVE-V10）；多字节读、双实例待资源 | 每实例选项、SCL/SDA pin、频率 | 中断（默认，2026-10-22 起）/轮询（`I2C_POLLED`）两种 lower-half、裁剪和无 target 负向路径已验证；I2C0、I2C1 在 GPIO4/5 的无 target 地址波形已用逻辑分析仪确认；BL616CL-AVE-V10 的 I2C0 对板载 ES8388 完成 probe、repeated-start 读、单消息写和 `NOSTART` 续写（`i2c set`）的写回读恢复、并发读（100/400 kHz，见 `bl616cl-i2c.md`）；多字节读（EEPROM）和双实例仍待资源 |
 | P05 | SPI0/SPI1 master | SPI0 已验证；SPI1 blocked | 每实例选项、pin、mode、CS policy | polling lower-half 和裁剪已验证；SPI0 短接环回、CS/CLK、CPOL/CPHA、bit order 和 MISO/MOSI 对调已实测；SPI1 pin/target 仍待资源 |
 | P06 | PWM | 软件闭环与 G4 波形已通过，P1 | `BL616CL_PWM`、`AI_M64P_KIT_PWM`（按通道选正/负引脚）、测试 app 独立裁剪；`PWM_MULTICHAN` 可选，排除 pulse/fixed/deadtime | PWM0 CH0–CH3 正/负输出（负输出为正输出反相，无死区；全是正输出时自动用单端引脚布局）、continuous、整数频率、duty、cpol/dcpol、live update 和 multi-fd 已完成三态构建、裁剪和现役回归；`nsh-peripherals` 4 通道实机用例曾全部 PASS（旧版 9 个 case；去掉超时注入后现行 8 个 case 于 2026-10-16 全部 PASS，含 `-g` 回环电平检查）；逻辑分析仪已测单通道 100 Hz～10 kHz 的 frequency/duty、STOP/close 电平和更新毛刺，以及多通道同频、各通道 duty、逐样本互补、只配负输出和启停电平 |
-| P07 | ADC | 需要适配，P2 | ADC、channel/pin、poll/DMA 分层 | analog lower-half；校准、量程、连续采样、溢出；外部基准电压 |
+| P07 | ADC | 免接线用例已验证、精度待测 | `BL616CL_ADC`（轮询/中断连续扫描二选一、ADC 时钟分频）、`AI_M64P_KIT_ADC_CH0`–`CH9`（逐路选，引脚冲突编译期报错）、测试 app 独立裁剪；PWM 触发与 DMA 为结构预留 | GPADC 外部通道单端 16 bit、校准后 mV，`/dev/adc0` 标准 read/poll/ANIOC；两种方式的通道顺序、多 fd、快速重启、队列满 `EOVERFLOW`、硬件 FIFO 与上层队列溢出后 `EIO` 已在 Ai-M64P 实测（`mcu_adc_test` 除 ADC-003 外全部通过）；ADC 关/开、测试关、稀疏通道和负向配置构建已验证；EN 复位 3 次、Wi-Fi STA 同开已试；已知电压精度（ADC-003）和拔电冷启动待测；见 [bl616cl-adc.md](bl616cl-adc.md) |
 | P08 | DMA0 | 已验证 | `BL616CL_DMA0` 默认关闭；测试 app 独立；首版依赖 `!DMA_LINK`；通道在 `DMA0 channel assignment` 中固定分配给 SDK 驱动和应用代码，重复分配编译失败 | 八通道 fixed-ident、1/2/4-byte mem2mem、TC 完成、cache ownership 和并发生命周期；mem2dev/dev2mem 单次传输与回调内续传由 I2S0 播放、录音实测；error 注入和完成前 stop 原依赖已删除的测试钩子，当前未覆盖；其它外设 consumer、LLI/cyclic 延后。见 [bl616cl-dma.md](bl616cl-dma.md) |
 | P09 | AES/SHA `/dev/crypto` 与 mbedTLS ALT；GMAC、PKA、CRC32 | AES/SHA 已验证；GMAC/PKA 延后；CRC32 不支持 | `BL616CL_CRYPTO`、`_AES`、`_SHA` 分别裁剪；bounce 大小与直连可配；软件驱动关闭；ALT 逐项开 | AES-CBC/CTR/XTS、SHA-1/2 经 `hwcr_init()` 注册；cmocka、`mcu_crypto_test`、`mbedselftest` 在直连开/关两种 KASAN 构建通过；超时恢复实测；CRC32 硬件语义不符；`wifi` 实测 ALT 不缩短连接时间（SHA1 ALT 使 WPA2 慢约 1.6 s），AES/SHA ALT 不开；用到 mbedTLS 时默认打开熵源 ALT（读 `/dev/random`）。见 [bl616cl-crypto.md](bl616cl-crypto.md) |
 | P10 | EFUSE/unique ID | 需要适配，P2 | read 与 irreversible program 分离；默认只读 | 明确 NuttX ABI；只读实测、越界/权限；烧写需单独授权和治具 |
 | P11 | SPI flash MTD | 需要适配，P2 | `BL616CL_FLASH_MTD`、partition/fs 独立 | XIP 并发、擦写临界区、cache、边界、掉电恢复；不得覆盖 boot/app/MFG |
-| P12 | I2S、AUADC、AUDAC | I2S0 已验证（AVE-V10）；AUADC/AUDAC 延后 | `BL616CL_I2S`（buffer 数；TX/RX DMA 通道在 `DMA0 channel assignment`）、板级 `BL616CL_AVE_V10_AUDIO`、测试 app 独立 | I2S0 master、16 bit 双声道、MCLK 经 CLKOUT；NuttX ES8388 驱动注册 `pcm0`/`pcm_in0`，11025–48000 Hz 播放帧率、启停、录音实测（44.1 kHz 快 1.2%；录音 256 次启动无数据错误）；欠载/溢出、长时音频、收发同时进行未覆盖。见 [bl616cl-i2s.md](bl616cl-i2s.md) |
+| P12 | I2S、AUADC、AUDAC | I2S0 已验证（AVE-V10）；AUADC/AUDAC 延后 | `BL616CL_I2S`（buffer 数；TX/RX DMA 通道在 `DMA0 channel assignment`）、板级 `BL616CL_AVE_V10_AUDIO`、测试 app 独立 | I2S0 master、16 bit 双声道、MCLK 经 CLKOUT；NuttX ES8388 驱动注册 `pcm0`/`pcm_in0`，8000–48000 Hz 播放帧率、启停、录音实测（44.1 kHz 快 1.2%；录音 256 次启动无数据错误；录音时 DAC 断电，除 32 kHz 外底噪与 48 kHz 相同；16/8 kHz 放音杂音明显）；欠载/溢出、长时音频、收发同时进行未覆盖。见 [bl616cl-i2s.md](bl616cl-i2s.md) |
 | P13 | SDH/SDIO | 延后 | host/bus-width/pin/card-detect | 模组未确认卡座与连线；需 DMA/cache、文件系统和热插拔回归 |
 | P14 | 原生 USB device/host | 延后 | role/PHY/class 分层 | `/dev/ttyUSB2` 是 USB-UART；需确认 USB pin/PHY、枚举、重连和吞吐 |
 | P15 | EMAC | 延后 | MAC/PHY/RMII pin/clock | device table 有 MAC，但当前板未确认 PHY；需 cache/DMA 和网络压力 |
-| P16 | camera、MJPEG/MJDEC、DBI/display | 延后 | pipeline 各块独立选项 | 依赖传感器/面板、DMA/cache 和大内存；图像正确性与吞吐 |
-| P17 | touch、PEC、wave output | 延后 | 外设和通道分别裁剪 | OpenVela 上层契约与板上使用场景未明确，先补硬件/接口证据 |
+| P16 | camera、MJPEG/MJDEC、DBI/display | DBI/display 已验证（AVE-V10）；camera、MJPEG/MJDEC 延后 | display：`BL616CL_DISPLAY`、`BL616CL_DBI`（像素 DMA 可关）、SPI 显示总线、软件 DBI type C、每款屏一个组件选项；camera 等 pipeline 各块独立选项 | display：SDK 显示框架原样带入，DBI type B 驱动 ST7796 320x480 经 `/dev/lcd0` 画图、DMA 整屏 81 fps、与 I2S 放音并行、LVGL 实测；SPI、type C/QSPI、软件总线和其它 23 款屏只构建。见 [bl616cl-display.md](bl616cl-display.md)。camera、MJPEG/MJDEC 依赖传感器、DMA/cache 和大内存，需图像正确性与吞吐验证 |
+| P17 | touch、PEC、wave output | touch 已验证（AVE-V10 GT911）；PEC、wave output 延后 | touch：`BL616CL_TOUCH`、板级芯片选项与轮询周期；其余外设和通道分别裁剪 | touch：SDK 的 GT911、FT6x36 驱动经 NuttX touchscreen 注册 `/dev/input0`（默认单点，可选报全部触点），LPWORK 轮询；GT911 空闲无虚报、LVGL 实测，FT6x36 只构建。见 [bl616cl-display.md](bl616cl-display.md)。PEC、wave output 的 OpenVela 上层契约与板上使用场景未明确 |
 
 源码入口：`drivers/lhal/config/bl616cl/device_table.c`、`drivers/lhal/src/`、
 `cmake/bl616cl_lhal.cmake`、`chips/bl616cl/include/irq.h`。当前 NuttX IRQ 头只

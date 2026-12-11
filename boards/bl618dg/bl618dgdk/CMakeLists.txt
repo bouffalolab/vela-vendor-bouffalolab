@@ -35,7 +35,7 @@ find_package(Python3 REQUIRED COMPONENTS Interpreter)
 set(BL618DG_PARTITION_CONFIG
     "${NUTTX_BOARD_ABS_DIR}/config/partition_cfg_4M.toml")
 set(BL618DG_PARTITION_SIZE_TOOL
-    "${BOUFFALOLAB_VENDOR_DIR}/tools/bl616cl/app_partition_size.py")
+    "${BOUFFALOLAB_VENDOR_DIR}/tools/boot2/app_partition_size.py")
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
              ${BL618DG_PARTITION_CONFIG} ${BL618DG_PARTITION_SIZE_TOOL})
 execute_process(
@@ -47,16 +47,27 @@ execute_process(
 target_link_options(nuttx PRIVATE
                     -Wl,--defsym=__bl618dg_app_size=${BL618DG_APP_SIZE})
 
+# bflb_fw_post_proc takes the single boot2 image in config/, so its
+# version is only in the file name. Fail here instead of mid-build.
+file(GLOB BL618DG_BOOT2 LIST_DIRECTORIES false CONFIGURE_DEPENDS
+     "${NUTTX_BOARD_ABS_DIR}/config/boot2_*.bin")
+list(LENGTH BL618DG_BOOT2 BL618DG_BOOT2_COUNT)
+if(NOT BL618DG_BOOT2_COUNT EQUAL 1)
+  message(FATAL_ERROR "bl618dgdk: ${NUTTX_BOARD_ABS_DIR}/config needs "
+                      "exactly one boot2_*.bin, found ${BL618DG_BOOT2_COUNT}")
+endif()
+get_filename_component(BL618DG_BOOT2_NAME "${BL618DG_BOOT2}" NAME)
+
 set(BL618DG_POSTPROCESS
-    "${BOUFFALOLAB_VENDOR_DIR}/tools/bl616cl/postprocess_bl616cl.sh")
+    "${BOUFFALOLAB_VENDOR_DIR}/tools/boot2/postprocess.sh")
 set(BL618DG_POSTPROCESS_STAMP "${CMAKE_BINARY_DIR}/nuttx.postprocessed")
 set(BL618DG_RAW_IMAGE "${CMAKE_BINARY_DIR}/nuttx.raw.bin")
 set(BL618DG_POSTPROCESS_INPUTS
     ${NUTTX_BOARD_ABS_DIR}/config/bl_factory_params_IoTKitA_auto.dts
-    ${NUTTX_BOARD_ABS_DIR}/config/boot2_bl618dg_isp_release_v8.2.5.bin
+    ${BL618DG_BOOT2}
     ${BL618DG_PARTITION_CONFIG}
     ${BL618DG_PARTITION_SIZE_TOOL}
-    ${BOUFFALOLAB_VENDOR_DIR}/tools/bl616cl/flash_factory_cfg.ini)
+    ${BOUFFALOLAB_VENDOR_DIR}/tools/boot2/flash_factory_cfg.ini)
 
 foreach(BL618DG_HOST_SUFFIX IN ITEMS -ubuntu -macos .exe)
   list(APPEND BL618DG_POSTPROCESS_INPUTS
@@ -92,7 +103,7 @@ add_custom_command(
   DEPENDS ${CMAKE_BINARY_DIR}/nuttx.bin ${BL618DG_RAW_IMAGE}
           ${BL618DG_POSTPROCESS} ${BL618DG_POSTPROCESS_INPUTS}
   BYPRODUCTS ${CMAKE_BINARY_DIR}/nuttx.whole.bin
-             ${CMAKE_BINARY_DIR}/boot2_bl618dg_isp_release_v8.2.5.bin
+             ${CMAKE_BINARY_DIR}/${BL618DG_BOOT2_NAME}
              ${CMAKE_BINARY_DIR}/partition.bin
              ${CMAKE_BINARY_DIR}/flash_prog_cfg.ini
   WORKING_DIRECTORY ${CMAKE_BINARY_DIR}
