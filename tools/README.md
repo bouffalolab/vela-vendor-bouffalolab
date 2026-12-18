@@ -10,8 +10,8 @@
   Bouffalo SDK 发版自动同步，不接受手工提交。`bflb_fw_post_proc/` 是固件后处理工具；
   `bouffalo_flash_cube/` 是 FlashCube 工具树，含全部平台工具、芯片配置、GUI、文档和
   调试工具；`bouffalo_mfg_tool/` 本 SDK 不使用。
-- `bl616cl/postprocess_bl616cl.sh`：Ai-M64P-32S-Kit 的 CMake postbuild
-  wrapper；在临时目录生成处理后的 app 和 4 MiB whole image。
+- `boot2/postprocess.sh`：BL616CL 和 BL618DG 共用的镜像后处理脚本，从板级配置选取
+  唯一的 `boot2_*.bin`，生成应用镜像和 4 MiB Flash 整包。
 - `bl616cl/perf/`：Wi-Fi 性能与热函数布局工具。`layout_check.py` 在 Wi-Fi
   镜像链接后检查热函数列表 `bl616cl_wifi_hot.ld`；`perf_build.sh` 生成带 `perfmon` 的
   临时镜像；`wifi_bench.py` 跑四方向 iperf 并可同时采集板上 `perfmon`；`perfmon_report.py` 汇总计数和热点；

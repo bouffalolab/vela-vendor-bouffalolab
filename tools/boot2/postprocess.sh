@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
-# Build BL616CL boot2 application and whole-flash images.
+# Build Bouffalo boot2 application and whole-flash images.
 
 set -euo pipefail
 
@@ -10,6 +10,7 @@ POST_TOOL_DIR="$TOOLS_DIR/bflb_flash_tools/bflb_fw_post_proc"
 FLASH_TOOL_DIR="$TOOLS_DIR/bflb_flash_tools/bouffalo_flash_cube"
 FLASH_CONFIG="$SCRIPT_DIR/flash_factory_cfg.ini"
 FLASH_SIZE=$((0x400000))
+CHIP=
 IMAGE=
 RAW_IMAGE=
 BOARD_CONFIG=
@@ -19,7 +20,7 @@ STAGED_WHOLE=
 
 fail()
 {
-  printf 'postprocess_bl616cl: %s\n' "$*" >&2
+  printf 'boot2 postprocess: %s\n' "$*" >&2
   exit 1
 }
 
@@ -93,6 +94,13 @@ select_tools()
 while [ "$#" -gt 0 ]
 do
   case "$1" in
+    --chip)
+      if [ "$#" -lt 2 ] || [ -z "$2" ] || [[ "$2" == -* ]]; then
+        fail "--chip requires a chip name"
+      fi
+      CHIP=$2
+      shift 2
+      ;;
     --image)
       [ "$#" -ge 2 ] || fail "--image requires a path"
       IMAGE=$2
@@ -113,6 +121,15 @@ do
       ;;
   esac
 done
+
+[ -n "$CHIP" ] || fail "--chip is required"
+case "$CHIP" in
+  *[!a-zA-Z0-9_-]*)
+    fail "invalid chip name: $CHIP"
+    ;;
+esac
+CHIP_DIR="$FLASH_TOOL_DIR/chips/$CHIP"
+[ -d "$CHIP_DIR" ] || fail "missing FlashCube configuration for chip: $CHIP"
 
 [ -n "$IMAGE" ] || fail "--image is required"
 [ -n "$RAW_IMAGE" ] || fail "--raw-image is required"
@@ -151,14 +168,14 @@ for file in \
   "$POST_TOOL" \
   "$FLASH_TOOL" \
   "$FLASH_CONFIG" \
-  "$FLASH_TOOL_DIR/chips/bl616cl/eflash_loader/eflash_loader_cfg.conf" \
-  "$FLASH_TOOL_DIR/chips/bl616cl/efuse_bootheader/efuse_bootheader_cfg.conf" \
-  "$FLASH_TOOL_DIR/chips/bl616cl/efuse_bootheader/flash_para.bin"
+  "$CHIP_DIR/eflash_loader/eflash_loader_cfg.conf" \
+  "$CHIP_DIR/efuse_bootheader/efuse_bootheader_cfg.conf" \
+  "$CHIP_DIR/efuse_bootheader/flash_para.bin"
 do
   require_file "$file"
 done
 
-WORK_DIR=$(mktemp -d "${TMPDIR:-/tmp}/bl616cl-postprocess.XXXXXX")
+WORK_DIR=$(mktemp -d "${TMPDIR:-/tmp}/boot2-postprocess.XXXXXX")
 trap cleanup EXIT
 BUILD_STAGE="$WORK_DIR/build"
 FLASH_STAGE="$WORK_DIR/flash_cube"
@@ -166,7 +183,7 @@ mkdir -p "$BUILD_STAGE" "$FLASH_STAGE"
 cp "$RAW_IMAGE" "$BUILD_STAGE/nuttx.bin"
 
 "$POST_TOOL" \
-  --chipname=bl616cl \
+  --chipname="$CHIP" \
   --imgfile="$BUILD_STAGE/nuttx.bin" \
   --appkeys=shared \
   --brdcfgdir="$BOARD_CONFIG"
@@ -191,12 +208,12 @@ chmod +x "$FLASH_STAGE/$FLASH_TOOL_NAME"
 (
   cd "$BUILD_STAGE"
   "$FLASH_STAGE/$FLASH_TOOL_NAME" \
-    --chipname=bl616cl \
+    --chipname="$CHIP" \
     --config="$BUILD_STAGE/flash_factory_cfg.ini" \
     --build
 )
 
-PACKED_IMAGE="$FLASH_STAGE/chips/bl616cl/img_create/whole_flash_data.bin"
+PACKED_IMAGE="$FLASH_STAGE/chips/$CHIP/img_create/whole_flash_data.bin"
 require_file "$PACKED_IMAGE"
 if [ "$(file_size "$PACKED_IMAGE")" -gt "$FLASH_SIZE" ]; then
   fail "FlashCube output exceeds the 4 MiB flash size"

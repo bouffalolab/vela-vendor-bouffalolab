@@ -47,7 +47,7 @@ function(bl616cl_board)
   find_package(Python3 REQUIRED COMPONENTS Interpreter)
   set(partition_config "${NUTTX_BOARD_ABS_DIR}/config/partition_cfg_4M.toml")
   set(partition_size_tool
-      "${BL616CL_VENDOR_DIR}/tools/bl616cl/app_partition_size.py")
+      "${BL616CL_VENDOR_DIR}/tools/boot2/app_partition_size.py")
   set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
                                          ${partition_config} ${partition_size_tool})
   execute_process(
@@ -68,7 +68,7 @@ function(bl616cl_board)
   endif()
   get_filename_component(boot2_name "${boot2}" NAME)
 
-  set(postprocess "${BL616CL_VENDOR_DIR}/tools/bl616cl/postprocess_bl616cl.sh")
+  set(postprocess "${BL616CL_VENDOR_DIR}/tools/boot2/postprocess.sh")
   set(postprocess_stamp "${CMAKE_BINARY_DIR}/nuttx.postprocessed")
   set(raw_image "${CMAKE_BINARY_DIR}/nuttx.raw.bin")
   set(flash_tools "${BL616CL_VENDOR_DIR}/tools/bflb_flash_tools")
@@ -77,7 +77,7 @@ function(bl616cl_board)
       ${boot2}
       ${partition_config}
       ${partition_size_tool}
-      ${BL616CL_VENDOR_DIR}/tools/bl616cl/flash_factory_cfg.ini
+      ${BL616CL_VENDOR_DIR}/tools/boot2/flash_factory_cfg.ini
       ${flash_tools}/bflb_fw_post_proc/bflb_fw_post_proc-ubuntu
       ${flash_tools}/bflb_fw_post_proc/bflb_fw_post_proc-macos
       ${flash_tools}/bflb_fw_post_proc/bflb_fw_post_proc.exe
@@ -99,7 +99,7 @@ function(bl616cl_board)
 
   add_custom_command(
     OUTPUT ${postprocess_stamp}
-    COMMAND bash ${postprocess} --raw-image ${raw_image} --image
+    COMMAND bash ${postprocess} --chip bl616cl --raw-image ${raw_image} --image
             ${CMAKE_BINARY_DIR}/nuttx.bin --board-config ${NUTTX_BOARD_ABS_DIR}/config
     COMMAND ${CMAKE_COMMAND} -E touch ${postprocess_stamp}
     DEPENDS ${CMAKE_BINARY_DIR}/nuttx.bin ${raw_image} ${postprocess}
