@@ -27,6 +27,11 @@
 #include <sys/types.h>
 
 #include "bl618dg_board_common.h"
+#include "bl618dg_systemreset.h"
+
+#ifdef CONFIG_BL618DG_WDT
+#  include "bl618dg_wdt.h"
+#endif
 
 /****************************************************************************
  * Public Functions
@@ -37,14 +42,23 @@
  *
  * Description:
  *   Complete board initialization for NSH. UART0 is registered by the
- *   architecture serial hook and the ROMFS is mounted by NSH.
+ *   architecture serial hook and the ROMFS is mounted by NSH. Read the
+ *   reset cause before WDT0 calibration and registration.
  *
  * Returned Value:
- *   Zero (OK).
+ *   Zero (OK) on success or a negated errno on failure.
  *
  ****************************************************************************/
 
 int bl618dg_bringup(void)
 {
+#ifdef CONFIG_BOARDCTL_RESET_CAUSE
+  bl618dg_reset_cause_initialize();
+#endif
+
+#ifdef CONFIG_BL618DG_WDT
+  return bl618dg_wdt_initialize("/dev/watchdog0");
+#else
   return OK;
+#endif
 }

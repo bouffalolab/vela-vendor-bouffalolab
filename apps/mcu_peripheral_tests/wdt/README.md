@@ -1,4 +1,89 @@
-# BL616CL WDT 测试说明
+# BL616CL 与 BL618DG WDT 测试说明
+
+## BL618DG DK
+
+在 OpenVela 根目录执行下列命令。默认 `nsh` 保持关闭，`nsh-peripherals`
+启用 WDT0、复位原因、capture、BY_WDOG 和共用的 `mcu_wdt_test`。
+
+```bash
+vendor/bouffalolab/vela build bl618dgdk/nsh -j12
+vendor/bouffalolab/vela build bl618dgdk/nsh-peripherals -j12
+```
+
+| 功能 | 配置 | 行为 |
+|---|---|---|
+| 基础驱动 | `BL618DG_WDT` | 注册 `/dev/watchdog0`，未启用自动喂狗时保持停止 |
+| 复位原因 | `BOARDCTL_RESET_CAUSE` | 启动时读取并清除 WDT0/AON 状态及软件复位记录。查询返回本次启动的看门狗、重启、断言或 unknown |
+| 超时中断 | `BL618DG_WDT_CAPTURE` | 注册回调后到期只触发中断，取消后恢复复位。关闭时不挂接 IRQ |
+| 自动喂狗 | `WATCHDOG_AUTOMONITOR` 和 `WATCHDOG_AUTOMONITOR_BY_WDOG` | 注册时启动，系统软件定时器每 1 秒喂一次，超时 3 秒 |
+| 测试命令 | `BL_MCU_PERIPHERAL_TESTS_WDT` | 依赖 WATCHDOG 和 BOARDCTL_RESET_CAUSE，可单独关闭 |
+
+### 时钟与接管
+
+- 首次初始化接管 WDT0，会停止前级固件留下的计数并清除中断状态。
+  启动看门狗时使用与 SDK wdg_reset 和 BL616CL 一致的 32K 源、32 分频，
+  标称计数频率为 1024 Hz。重复初始化不会停止已经运行的看门狗。
+- 16 位比较值按标称计数频率向上取整，支持 1 到 63999 ms。
+  实际超时受 RC 时钟频率偏差影响。GETSTATUS 的 `timeleft` 用系统
+  tick 和上一次重装时间估算，停止时返回配置的超时值。
+- 第一次用户 START 取消自动喂狗并重新启动 WDT0。之后重复 START 返回
+  EBUSY。运行中设置合法超时会重新计时，非法值返回 ERANGE 并保留原设置。
+  STOP 停硬件，关闭 fd 或任务退出不会替代 STOP，也不会恢复自动喂狗。
+  自动喂狗只能反映系统定时回调是否运行，不能判断应用是否卡死。
+- capture 回调在中断上下文执行，不能睡眠。替换或取消回调不会喂狗。
+  硬件状态和回调由所有 fd 共享，关闭 fd 不会注销回调。退出前必须用
+  `WDIOC_CAPTURE` 传入 NULL 回调，按需显式 STOP。异常退出时若仍处于
+  capture 模式，不能指望到期自动复位。不要使用随任务退出而失效的回调。
+- WDT0 的中断与复位使用同一比较点，不能提供独立的 pretimeout。本配置
+  不使用 WDT1、窗口模式、BY_CAPTURE 或外设 timer/oneshot 喂狗后端。
+
+### 实板验证顺序
+
+串口 2000000 baud，保留固件标识、启动日志和 NSH 输出。先检查
+`ls /dev` 有 `watchdog0`。每次重启后等到新的 NSH 提示符再查询复位原因。
+带 `-s` 的查询不会再布防。不要用人工复位代替硬件超时。
+
+```text
+mcu_wdt_test -c 005 -t 3000 -p 5000
+# 自动重启后
+mcu_wdt_test -c 005 -s
+mcu_wdt_test -c 002 -t 1000 -p 5000 -i 250 -v
+mcu_wdt_test -c 003 -t 1000
+mcu_wdt_test -c 004 -t 1000
+mcu_wdt_test -c 004 -t 1000 -r
+# 自动重启后
+mcu_wdt_test -c 001 -s
+mcu_wdt_test -c 001 -t 1000
+# 自动重启后
+mcu_wdt_test -c 001 -s
+```
+
+005 必须在用户接管前运行。先等待超过硬件超时的 5 秒，接管后停喂应复位。
+002、003、004 默认应返回 NSH，STOP 后再观察至少一个超时窗口。004 应看到
+两个回调各触发一次，替换与注销时剩余时间不增加。加 `-r` 后在取消回调时
+保留本轮计数，关闭最后一个 fd，不执行 STOP 或重新 START，应发生真实复位。
+每次 WDT0 超时复位后都要读到 `SYS_RWDT`。AON 看门狗到期也映射为
+`SYS_RWDT`，由 AON 状态位独立识别。AON 看门狗超时需要单独的实板场景，
+本节的 WDT0 命令不会启动 AON 看门狗。
+
+使用 DG 的 `nsh-peripherals` 镜像验证软件和断言复位：
+
+```text
+reboot
+# 重启后
+resetcause
+mcu_wdt_test -c 006
+# 断言复位后
+resetcause
+```
+
+两次查询应依次得到 `cpu_soft_reset(reboot)` 和 `cpu_soft_reset(assert)`。
+006 实际执行断言，仅在支持断言复位的 DG 测试配置中提供，不随 `all` 运行。
+没有复位记录或看门狗状态时，返回 `unkown(0)`（NSH 输出拼写）。
+
+以下 BL616CL 记录只对应 CL 板卡。
+
+# BL616CL 实板记录
 
 ## 背景与目标
 
@@ -248,11 +333,12 @@ mcu_wdt_test -c 004 -t 1000
    且替换前后的 timeleft 不得增加，证明 capture 操作没有隐式喂狗。
 5. 等待 handler1 到达；最终 handler0/handler1 计数必须为 1/1，证明旧 handler
    不再接收新的到期中断，也没有 IRQ storm。
-6. 以 NULL handler 取消 capture；oldhandler 必须返回 handler1，timeleft 同样不得
-   增加。
-7. GETSTATUS 必须恢复 RESET、清除 CAPTURE；STOP 后返回 NSH。
-8. 随后执行 WDT-001 的 1000 ms 流程，重启后必须读取到 `SYS_RWDT`，证明取消
-   capture 不只是修改软件 flags，而是真正恢复硬件 reset mode。
+6. 再次喂狗后等待四分之一个超时周期，传入 NULL 取消 capture。
+   oldhandler 必须返回 handler1，timeleft 不得增加。
+7. GETSTATUS 必须恢复 RESET、清除 CAPTURE。默认 STOP 后返回 NSH。
+8. 下面的历史记录使用单独的 WDT-001 验证重新启动后的复位路径。要验证取消
+   当轮的硬件复位，执行 `mcu_wdt_test -c 004 -t 1000 -r`，重启后执行
+   `mcu_wdt_test -c 001 -s` 并检查 `SYS_RWDT`。
 
 实测输出：
 

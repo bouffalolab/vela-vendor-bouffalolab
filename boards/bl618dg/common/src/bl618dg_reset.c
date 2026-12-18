@@ -24,7 +24,12 @@
 
 #include <nuttx/config.h>
 
+#include <assert.h>
+
 #include <nuttx/arch.h>
+#include <nuttx/board.h>
+
+#include "bl618dg_systemreset.h"
 
 /****************************************************************************
  * Public Functions
@@ -34,7 +39,8 @@
  * Name: board_reset
  *
  * Description:
- *   Reset the board for BOARDIOC_RESET.
+ *   Reset the board for BOARDIOC_RESET or after an assertion.  If reset
+ *   cause reporting is enabled, record the reason for the next boot.
  *
  * Returned Value:
  *   Does not return.
@@ -44,7 +50,62 @@
 #ifdef CONFIG_BOARDCTL_RESET
 int board_reset(int status)
 {
+#ifdef CONFIG_BOARDCTL_RESET_CAUSE
+  enum bl618dg_reset_reason_e reason = BL618DG_RESET_SOFTWARE;
+
+#if CONFIG_BOARD_RESET_ON_ASSERT >= 1
+  if (status == CONFIG_BOARD_ASSERT_RESET_VALUE)
+    {
+      reason = BL618DG_RESET_FATAL;
+    }
+#endif
+
+  bl618dg_reset_reason_set(reason);
+#endif
+
   up_systemreset();
   return 0;
+}
+#endif
+
+#ifdef CONFIG_BOARDCTL_RESET_CAUSE
+/****************************************************************************
+ * Name: board_reset_cause
+ *
+ * Description:
+ *   Map the reset reason saved at boot to the BOARDIOC_RESET_CAUSE
+ *   cause and flag.
+ *
+ ****************************************************************************/
+
+int board_reset_cause(struct boardioc_reset_cause_s *cause)
+{
+  DEBUGASSERT(cause != NULL);
+
+  cause->flag = 0;
+
+  switch (bl618dg_reset_cause_get())
+    {
+      case BL618DG_RESET_WATCHDOG:
+        cause->cause = BOARDIOC_RESETCAUSE_SYS_RWDT;
+        break;
+
+      case BL618DG_RESET_FATAL:
+        cause->cause = BOARDIOC_RESETCAUSE_CPU_SOFT;
+        cause->flag = BOARDIOC_SOFTRESETCAUSE_ASSERT;
+        break;
+
+      case BL618DG_RESET_SOFTWARE:
+        cause->cause = BOARDIOC_RESETCAUSE_CPU_SOFT;
+        cause->flag = BOARDIOC_SOFTRESETCAUSE_USER_REBOOT;
+        break;
+
+      case BL618DG_RESET_UNKNOWN:
+      default:
+        cause->cause = BOARDIOC_RESETCAUSE_UNKOWN;
+        break;
+    }
+
+  return OK;
 }
 #endif

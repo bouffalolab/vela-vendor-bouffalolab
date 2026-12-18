@@ -17,6 +17,10 @@ target_sources(
                   ${BL618DG_LHAL_DIR}/src/bflb_l1c.c
                   ${BL618DG_LHAL_DIR}/src/bflb_rv_privilege.c)
 
+if(CONFIG_BL618DG_WDT)
+  target_sources(bl_lhal PRIVATE ${BL618DG_LHAL_DIR}/src/bflb_wdg.c)
+endif()
+
 target_include_directories(
   bl_lhal
   PRIVATE ${BL618DG_LHAL_DIR}/include

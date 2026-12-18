@@ -37,6 +37,10 @@ set(SRCS
     bl618dg_timerisr.c
     bl618dg_allocateheap.c)
 
+if(CONFIG_BL618DG_WDT)
+  list(APPEND SRCS bl618dg_wdt.c)
+endif()
+
 target_sources(arch PRIVATE ${SRCS})
 
 # Nuclei core register definitions.

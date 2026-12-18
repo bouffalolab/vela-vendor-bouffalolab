@@ -20,7 +20,7 @@
 
 set(SRCS bl618dg_appinit.c bl618dg_boot.c bl618dg_bringup.c)
 
-if(CONFIG_BOARDCTL_RESET)
+if(CONFIG_BOARDCTL_RESET OR CONFIG_BOARDCTL_RESET_CAUSE)
   list(APPEND SRCS bl618dg_reset.c)
 endif()
 

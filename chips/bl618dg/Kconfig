@@ -43,6 +43,27 @@ config BL618DG_CACHE
 		the coherent-cache ABI requires both implementations. The boot path
 		continues to enable hardware caches when this option is disabled.
 
+menuconfig BL618DG_WDT
+	bool "Watchdog Timer (WDT0)"
+	default n
+	select WATCHDOG
+	select BL618DG_WDT_CAPTURE if WATCHDOG_AUTOMONITOR_BY_CAPTURE
+	---help---
+		Register WDT0 as /dev/watchdog0. The timeout range is
+		1 to 63999 ms with the default 32 kHz clock. Enable automonitor
+		to start feeding at registration.
+
+if BL618DG_WDT
+
+config BL618DG_WDT_CAPTURE
+	bool "Watchdog interrupt capture"
+	default n
+	---help---
+		Enable WDIOC_CAPTURE and the WDT0 interrupt handler. Installing a
+		callback replaces reset with an interrupt until it is removed.
+
+endif # BL618DG_WDT
+
 menuconfig BL618DG_UART
 	bool "UART"
 	default y
